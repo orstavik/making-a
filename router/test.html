@@ -1,0 +1,244 @@
+<h2>Router</h2>
+<div>
+  To set up a router, you need a map of path to endPoints:
+</div>
+<ol>
+  <li>List the endPoint functions as [...wrapperFunction, endPointFunction],
+    and use the Router.reduceFunc to turn this into a single function.</li>
+  <li>The sequence of functions in the map is outermost wrapper to innermost endPointFunction.
+    This establishes a visual pattern in the definition map that is easy to read.</li>
+  <li>Add the HTTP method (GET, POST) as the first path/route segment.</li>
+</ol>
+<h3>Example code</h3>
+<pre>
+  const endPoints = {
+  "GET/admin/*":
+    [Main, GoogleAuth, fetchAsset],
+  "GET/admin/checkLogin":
+    [Main, GoogleAuth, checkLogin],
+  "GET/admin/uploaded-images":
+    [Main, GoogleAuth, listAllUploadedImages],
+  "GET/admin/uploadImageURL":
+    [Main, GoogleAuth, uploadImage],
+  "GET/admin/files.json":
+    [Main, GoogleAuth, ShaETag, CacheOnSha, makeFilesJson],
+  "POST/admin/addFile":
+    [Main, GoogleAuth, putToGithub],
+
+  "GET/data/*":
+    [Main, SameSite, fetchAsset],
+
+  "GET/auth/login":
+    [Main, redirectToGoogle],
+  "GET/auth/logout":
+    [Main, logout],
+  "GET/auth/callback":
+    [Main, googleCallback],
+
+  "GET/v/:sha/*":
+    [Main, CacheOnSha, getFromGithub],
+};
+
+for (let p in endPoints)
+  endPoints[p] = Router.reduceFunc(endPoints[p]);
+const router = new Router(endPoints);
+</pre>
+
+<h2>Router Usage</h2>
+<div>
+  The router is used in the onFetch function as follows:
+</div>
+<ol>
+  <li>The router will match the route to an endPoint `{func, names, params}`, or undefined.</li>
+  <li>For a route like GET/user/:user/role/:role matched against a path like /user/bob/role/boss,
+    the params object will be {2: "bob", user: "bob", 4: "boss", role: "boss"}.</li>
+</ol>
+<h3>Example code</h3>
+<pre>
+async function onFetch(req, env, ctx) {
+  const endPoint = router.match(req.method + new URL(req.url).pathname);
+  if (!endPoint)
+    return new Response("Not found", { status: 404 });
+  const { func, params } = endPoint;
+  req.params = params;
+  return func(req, env, ctx);
+}
+</pre>
+
+<h2>Router priority:</h2>
+<div>"/fixed/path" before "/:param/path" before "/fallback/*".</div>
+<ol>
+  <lh>Router priority:</lh>
+  <li>fixed endPoint "whatever/something"</li>
+  <li>param endPoint "whatever/:param"</li>
+  <li>fixed fallback "whatever/*"</li>
+  <li>param fallback ":param/*"</li>
+</ol>
+
+Example:
+<pre>
+{
+  "/admin": 1,
+  "/admin/*": 3,
+  "/admin/manifest.json": 1,
+  "/admin/files/*": 3,
+  "/admin/files/hello.txt": 1,
+  "/user/root": 1,
+  "/user/:user": 2,
+  "/user/:user/something": 1,
+  "/user/:user/else": 1,
+  "/user/:user/*": 4,
+  "/user/root/something": 1,
+}
+</pre>
+
+<ol>
+  <li>"/admin" vs "/admin/*":
+    We want the index.html of "example.com/admin" to be separate from
+    the function that parses paths like "example.com/admin/selection/this?or=that".
+  </li>
+  <li>"/admin/*" vs "/admin/manifest.json":
+    We want to be able to override the "/admin/" generic handler for specific paths.
+  </li>
+  <li>"/admin/*" vs "/admin/files/*" vs "/admin/files/hello.txt":
+    More precise routes override less precise routes.
+  </li>
+  <li>"/admin/user/root" vs "/admin/user/:user":
+    Static routes override param routes.
+  </li>
+  <li>"/admin/user/:user" vs "/admin/user/*":
+    /admin/user/bob => /admin/user/:user <br>
+    /admin/user/bob/something => /admin/user/*
+  </li>
+</ol>
+
+<script type="module">
+  import { Router } from "../router.js";
+
+  // These checks stand in for application authentication, CSRF, caching, and access checks.
+  const Main = next => async (req, env, ctx) => {
+    try {
+      return await next(req, env, ctx);
+    } catch (error) {
+      console.error(error);
+      return new Response("Internal error", { status: 500 });
+    }
+  };
+  const GoogleAuth = next => (req, env, ctx) =>
+    req.headers.get("Authorization") === `Bearer ${env.googleToken}`
+      ? next(req, env, ctx)
+      : new Response("Unauthorized", { status: 401 });
+  const SameSite = next => (req, env, ctx) =>
+    req.headers.get("Origin") === new URL(req.url).origin
+      ? next(req, env, ctx)
+      : new Response("Forbidden", { status: 403 });
+  const ETag = next => async (req, env, ctx) => {
+    const response = await next(req, env, ctx);
+    if (response.status !== 200) return response;
+    const headers = new Headers(response.headers);
+    headers.set("ETag", env.etag);
+    return req.headers.get("If-None-Match") === env.etag
+      ? new Response(null, { status: 304, headers })
+      : new Response(response.body, { status: response.status, headers });
+  };
+  const ReadAccess = next => (req, env, ctx) =>
+    env.readable.includes(req.params.sha ?? req.params.id)
+      ? next(req, env, ctx)
+      : new Response("Forbidden", { status: 403 });
+
+  const a = () => new Response("a");
+  const b = () => new Response("b");
+  const c = () => new Response("c");
+  const d = () => new Response("d");
+  const e = () => new Response("e");
+  const f = () => new Response("f");
+
+  const endPoints = {
+    "GET/*":                [Main, a],
+    "GET/admin/*":          [Main, GoogleAuth, b],
+    "GET/admin/checkLogin": [Main, GoogleAuth, c],
+    "GET/data/:file":       [Main, SameSite, ETag, d],
+    "GET/v/:sha/*":         [Main, ETag, ReadAccess, e],
+    "POST/admin/:id":       [Main, GoogleAuth, SameSite, ReadAccess, f],
+  };
+  for (const path in endPoints)
+    endPoints[path] = Router.reduceFunc(endPoints[path]);
+  const router = new Router(endPoints);
+
+  async function onFetch(req, env, ctx) {
+    const endPoint = router.match(req.method + new URL(req.url).pathname);
+    if (!endPoint) return new Response("Not found", { status: 404 });
+    req.params = endPoint.params;
+    return endPoint.func(req, env, ctx);
+  }
+
+  const env = { googleToken: "valid-token", etag: '"version-1"', readable: ["allowed"] };
+  const auth = { Authorization: "Bearer valid-token" };
+  const sameSite = { Origin: "https://example.com" };
+  const cached = { "If-None-Match": '"version-1"' };
+  const cases = [
+    { name: "root fallback", path: "/", body: "a" },
+    { name: "general fallback", path: "/other/path", body: "a" },
+    { name: "admin fallback", path: "/admin/file", headers: auth, body: "b" },
+    { name: "exact route before fallback", path: "/admin/checkLogin", headers: auth, body: "c" },
+    { name: "missing authentication", path: "/admin/checkLogin", status: 401, body: "Unauthorized" },
+    { name: "invalid authentication", path: "/admin/file", headers: { Authorization: "Bearer wrong" }, status: 401, body: "Unauthorized" },
+    { name: "same-site data", path: "/data/file.json", headers: sameSite, body: "d", etag: env.etag },
+    { name: "cached data", path: "/data/file.json", headers: { ...sameSite, ...cached }, status: 304, body: "", etag: env.etag },
+    { name: "different ETag", path: "/data/file.json", headers: { ...sameSite, "If-None-Match": '"old"' }, body: "d", etag: env.etag },
+    { name: "missing origin", path: "/data/file.json", status: 403, body: "Forbidden" },
+    { name: "cross-site data", path: "/data/file.json", headers: { Origin: "https://other.example" }, status: 403, body: "Forbidden" },
+    { name: "readable version", path: "/v/allowed/file", body: "e", etag: env.etag },
+    { name: "cached readable version", path: "/v/allowed/file", headers: cached, status: 304, body: "", etag: env.etag },
+    { name: "unreadable version cannot use cache", path: "/v/denied/file", headers: cached, status: 403, body: "Forbidden" },
+    { name: "authorized post", method: "POST", path: "/admin/allowed", headers: { ...auth, ...sameSite }, body: "f" },
+    { name: "post needs authentication", method: "POST", path: "/admin/allowed", headers: sameSite, status: 401, body: "Unauthorized" },
+    { name: "post needs same-site origin", method: "POST", path: "/admin/allowed", headers: auth, status: 403, body: "Forbidden" },
+    { name: "post needs read access", method: "POST", path: "/admin/denied", headers: { ...auth, ...sameSite }, status: 403, body: "Forbidden" },
+    { name: "unknown method", method: "DELETE", path: "/admin/checkLogin", status: 404, body: "Not found" },
+  ];
+
+  const failures = [];
+  function check(name, actual, expected) {
+    if (actual !== expected) failures.push(`${name}: expected ${JSON.stringify(expected)}, got ${JSON.stringify(actual)}`);
+  }
+  for (const test of cases) {
+    const req = {
+      method: test.method || "GET",
+      url: `https://example.com${test.path}`,
+      headers: new Headers(test.headers),
+    };
+    const response = await onFetch(req, env, {});
+    check(`${test.name} status`, response.status, test.status ?? 200);
+    check(`${test.name} body`, await response.text(), test.body);
+    check(`${test.name} ETag`, response.headers.get("ETag"), test.etag ?? null);
+  }
+  const params = router.match("GET/v/allowed/file").params;
+  check("named parameter", params.sha, "allowed");
+  check("positional parameter", params[2], "allowed");
+  check("router description", router.toString(),
+    `GET/admin/checkLogin: Main_GoogleAuth_C[]
+GET/admin/*: Main_GoogleAuth_B[]
+GET/data/:param: Main_SameSite_ETag_D[,,file]
+GET/v/:param/*: Main_ETag_ReadAccess_E[,,sha]
+GET/*: Main_A[]
+POST/admin/:param: Main_GoogleAuth_SameSite_ReadAccess_F[,,id]`);
+
+  const loggedErrors = [];
+  const originalError = console.error;
+  try {
+    console.error = error => loggedErrors.push(error);
+    const req = { method: "GET", url: "https://example.com/v/allowed/file", headers: new Headers() };
+    const response = await onFetch(req, { ...env, readable: null }, {});
+    check("unexpected error status", response.status, 500);
+    check("unexpected error body", await response.text(), "Internal error");
+    check("unexpected error logged", loggedErrors[0] instanceof TypeError, true);
+  } finally {
+    console.error = originalError;
+  }
+
+  const result = document.createElement("pre");
+  result.textContent = failures.length ? failures.join("\n") : `All ${cases.length} request cases, router checks, and error handling checks passed.`;
+  document.body.append(result);
+  if (failures.length) throw new Error(result.textContent);
+</script>
