@@ -4,14 +4,21 @@
 </div>
 <ol>
   <li>List the endPoint functions as [...wrapperFunction, endPointFunction],
-    and use the Router.reduceFunc to turn this into a single function.</li>
+    with exactly one wrapper from the authenticators set on each row.</li>
+  <li>Falsy entries and array holes are removed before validation; the last remaining
+    function is the endpoint. Functions may be unnamed.</li>
+  <li>Public explicitly allows anonymous requests. Choose the wrapper order for each route.
+    An earlier wrapper can return before the authenticator runs.</li>
   <li>The sequence of functions in the map is outermost wrapper to innermost endPointFunction.
     This establishes a visual pattern in the definition map that is easy to read.</li>
   <li>Add the HTTP method (GET, POST) as the first path/route segment.</li>
 </ol>
 <h3>Example code</h3>
 <pre>
-  const endPoints = {
+const Public = next => (...args) => next(...args);
+const authenticators = new Set([Public, GoogleAuth]);
+
+const endPoints = {
   "GET/admin/*":
     [Main, GoogleAuth, fetchAsset],
   "GET/admin/checkLogin":
@@ -26,22 +33,20 @@
     [Main, GoogleAuth, putToGithub],
 
   "GET/data/*":
-    [Main, SameSite, fetchAsset],
+    [Main, SameSite, Public, fetchAsset],
 
   "GET/auth/login":
-    [Main, redirectToGoogle],
+    [Main, Public, redirectToGoogle],
   "GET/auth/logout":
-    [Main, logout],
+    [Main, Public, logout],
   "GET/auth/callback":
-    [Main, googleCallback],
+    [Main, Public, googleCallback],
 
   "GET/v/:sha/*":
-    [Main, CacheOnSha, getFromGithub],
+    [Main, Public, CacheOnSha, getFromGithub],
 };
 
-for (let p in endPoints)
-  endPoints[p] = Router.reduceFunc(endPoints[p]);
-const router = new Router(endPoints);
+const router = Router.fromRows(endPoints, authenticators);
 </pre>
 
 <h2>Router Usage</h2>
@@ -153,17 +158,17 @@ Example:
   const e = () => new Response("e");
   const f = () => new Response("f");
 
+  const Public = next => (...args) => next(...args);
+  const authenticators = new Set([Public, GoogleAuth]);
   const endPoints = {
-    "GET/*":                [Main, a],
+    "GET/*":                [Main, Public, a],
     "GET/admin/*":          [Main, GoogleAuth, b],
     "GET/admin/checkLogin": [Main, GoogleAuth, c],
-    "GET/data/:file":       [Main, SameSite, ETag, d],
-    "GET/v/:sha/*":         [Main, ETag, ReadAccess, e],
+    "GET/data/:file":       [Main, SameSite, Public, ETag, d],
+    "GET/v/:sha/*":         [Main, Public, ETag, ReadAccess, e],
     "POST/admin/:id":       [Main, GoogleAuth, SameSite, ReadAccess, f],
   };
-  for (const path in endPoints)
-    endPoints[path] = Router.reduceFunc(endPoints[path]);
-  const router = new Router(endPoints);
+  const router = Router.fromRows(endPoints, authenticators);
 
   async function onFetch(req, env, ctx) {
     const endPoint = router.match(req.method + new URL(req.url).pathname);
@@ -202,6 +207,31 @@ Example:
   function check(name, actual, expected) {
     if (actual !== expected) failures.push(`${name}: expected ${JSON.stringify(expected)}, got ${JSON.stringify(actual)}`);
   }
+  for (const [name, row] of [
+    ["missing authenticator", [Main, a]],
+    ["repeated authenticator", [Public, Public, a]],
+    ["mixed authenticators", [Public, GoogleAuth, a]],
+    ["same name, different function", [function Public(next) { return next; }, a]],
+    ["authenticator in endpoint position", [Main, Public]],
+    ["missing endpoint after filtering", [Public, , undefined]],
+    ["repeated authenticator after filtering", [Public, null, Public, a]],
+  ]) {
+    let message;
+    try {
+      Router.fromRows({ "GET/invalid": row }, authenticators);
+    } catch (error) {
+      message = error.message;
+    }
+    check(name, message, "GET/invalid must have exactly one authenticator wrapper before the endpoint.");
+  }
+
+  const anonymousAuthenticator = [next => (...args) => next(...args)][0];
+  const filteredRow = [null, anonymousAuthenticator, undefined, false, 0, ,
+    next => (...args) => next(...args), () => "filtered", null];
+  const filteredRouter = Router.fromRows({ "GET/filtered": filteredRow }, new Set([anonymousAuthenticator]));
+  check("filtered row with unnamed functions", filteredRouter.match("GET/filtered").func(), "filtered");
+  check("original row is not mutated", filteredRow.length, 9);
+
   for (const test of cases) {
     const req = {
       method: test.method || "GET",
@@ -219,9 +249,9 @@ Example:
   check("router description", router.toString(),
     `GET/admin/checkLogin: Main_GoogleAuth_C[]
 GET/admin/*: Main_GoogleAuth_B[]
-GET/data/:param: Main_SameSite_ETag_D[,,file]
-GET/v/:param/*: Main_ETag_ReadAccess_E[,,sha]
-GET/*: Main_A[]
+GET/data/:param: Main_SameSite_Public_ETag_D[,,file]
+GET/v/:param/*: Main_Public_ETag_ReadAccess_E[,,sha]
+GET/*: Main_Public_A[]
 POST/admin/:param: Main_GoogleAuth_SameSite_ReadAccess_F[,,id]`);
 
   const loggedErrors = [];

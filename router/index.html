@@ -4,14 +4,21 @@
 </div>
 <ol>
   <li>List the endPoint functions as [...wrapperFunction, endPointFunction],
-    and use the Router.reduceFunc to turn this into a single function.</li>
+    with exactly one wrapper from the authenticators set on each row.</li>
+  <li>Falsy entries and array holes are removed before validation; the last remaining
+    function is the endpoint. Functions may be unnamed.</li>
+  <li>Public explicitly allows anonymous requests. Choose the wrapper order for each route.
+    An earlier wrapper can return before the authenticator runs.</li>
   <li>The sequence of functions in the map is outermost wrapper to innermost endPointFunction.
     This establishes a visual pattern in the definition map that is easy to read.</li>
   <li>Add the HTTP method (GET, POST) as the first path/route segment.</li>
 </ol>
 <h3>Example code</h3>
 <pre>
-  const endPoints = {
+const Public = next => (...args) => next(...args);
+const authenticators = new Set([Public, GoogleAuth]);
+
+const endPoints = {
   "GET/admin/*":
     [Main, GoogleAuth, fetchAsset],
   "GET/admin/checkLogin":
@@ -25,23 +32,21 @@
   "POST/admin/addFile":
     [Main, GoogleAuth, putToGithub],
 
-  "GET/data/":
-    [Main, SameSite, fetchAsset],
+  "GET/data/*":
+    [Main, SameSite, Public, fetchAsset],
 
   "GET/auth/login":
-    [Main, redirectToGoogle],
+    [Main, Public, redirectToGoogle],
   "GET/auth/logout":
-    [Main, logout],
+    [Main, Public, logout],
   "GET/auth/callback":
-    [Main, googleCallback],
+    [Main, Public, googleCallback],
 
-  "GET/v/:sha/":
-    [Main, CacheOnSha, getFromGithub],
+  "GET/v/:sha/*":
+    [Main, Public, CacheOnSha, getFromGithub],
 };
 
-for (let p in endPoints)
-  endPoints[p] = Router.reduceFunc(endPoints[p]);
-const router = new Router(endPoints);
+const router = Router.fromRows(endPoints, authenticators);
 </pre>
 
 <h2>Router Usage</h2>
@@ -118,6 +123,9 @@ Example:
   const OG = console.log;
   console.log = (...args) => { OG(...args); document.body.append(Object.assign(document.createElement("pre"), { textContent: args.join(" ") })) };
 
+  const Public = next => (...args) => next(...args);
+  const authenticators = new Set([Public]);
+
   const one = p => "one" + (p ? JSON.stringify(p) : "");
   const two = p => "two" + (p ? JSON.stringify(p) : "");
   const three = p => "three" + (p ? JSON.stringify(p) : "");
@@ -127,16 +135,16 @@ Example:
     {
       name: "test1",
       def: {
-        "GET/*": one,
-        "GET/admin/*": two,
-        "GET/data/aPath.json": three,
-        "GET/v/:sha/*": four,
+        "GET/*": [Public, one],
+        "GET/admin/*": [Public, two],
+        "GET/data/aPath.json": [Public, three],
+        "GET/v/:sha/*": [Public, four],
       },
       routerToString:
-        `GET/admin/*: two[]
-GET/data/aPath.json: three[]
-GET/v/:param/*: four[,,sha]
-GET/*: one[]`,
+        `GET/admin/*: Public_Two[]
+GET/data/aPath.json: Public_Three[]
+GET/v/:param/*: Public_Four[,,sha]
+GET/*: Public_One[]`,
       pairs: [
         { pathname: '/v/sha1234/bob', res: 'four{"2":"sha1234","sha":"sha1234"}' },
         { pathname: '/404', res: 'one{}' },
@@ -148,7 +156,7 @@ GET/*: one[]`,
     }
   ]
   for (let { name, def, routerToString, pairs } of RouterTests) {
-    const router = new Router(def, true);
+    const router = Router.fromRows(def, authenticators);
     console.log("SETUP", router.toString() === routerToString);
     for (let { pathname, res } of pairs) {
       const { func, params } = router.match("GET" + pathname);
