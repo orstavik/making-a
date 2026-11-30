@@ -5,6 +5,8 @@
 <ol>
   <li>List the endPoint functions as [...wrapperFunction, endPointFunction],
     with exactly one wrapper from the authenticators set on each row.</li>
+  <li>Falsy entries and array holes are removed before validation; the last remaining
+    function is the endpoint. Functions may be unnamed.</li>
   <li>Public explicitly allows anonymous requests. Choose the wrapper order for each route.
     An earlier wrapper can return before the authenticator runs.</li>
   <li>The sequence of functions in the map is outermost wrapper to innermost endPointFunction.

@@ -5,6 +5,8 @@
 <ol>
   <li>List the endPoint functions as [...wrapperFunction, endPointFunction],
     with exactly one wrapper from the authenticators set on each row.</li>
+  <li>Falsy entries and array holes are removed before validation; the last remaining
+    function is the endpoint. Functions may be unnamed.</li>
   <li>Public explicitly allows anonymous requests. Choose the wrapper order for each route.
     An earlier wrapper can return before the authenticator runs.</li>
   <li>The sequence of functions in the map is outermost wrapper to innermost endPointFunction.
@@ -211,6 +213,8 @@ Example:
     ["mixed authenticators", [Public, GoogleAuth, a]],
     ["same name, different function", [function Public(next) { return next; }, a]],
     ["authenticator in endpoint position", [Main, Public]],
+    ["missing endpoint after filtering", [Public, , undefined]],
+    ["repeated authenticator after filtering", [Public, null, Public, a]],
   ]) {
     let message;
     try {
@@ -220,6 +224,13 @@ Example:
     }
     check(name, message, "GET/invalid must have exactly one authenticator wrapper before the endpoint.");
   }
+
+  const anonymousAuthenticator = [next => (...args) => next(...args)][0];
+  const filteredRow = [null, anonymousAuthenticator, undefined, false, 0, ,
+    next => (...args) => next(...args), () => "filtered", null];
+  const filteredRouter = Router.fromRows({ "GET/filtered": filteredRow }, new Set([anonymousAuthenticator]));
+  check("filtered row with unnamed functions", filteredRouter.match("GET/filtered").func(), "filtered");
+  check("original row is not mutated", filteredRow.length, 9);
 
   for (const test of cases) {
     const req = {

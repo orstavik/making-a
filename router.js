@@ -71,7 +71,9 @@ export class Router {
 
   static fromRows(rows, authenticators) {
     const endPoints = Object.create(null);
-    for (const [path, row] of Object.entries(rows)) {
+    for (let [path, row] of Object.entries(rows)) {
+      if (Array.isArray(row))
+        row = row.filter(Boolean);
       if (!Array.isArray(row) || authenticators.has(row.at(-1)) ||
           row.filter(fn => authenticators.has(fn)).length !== 1)
         throw new Error(`${path} must have exactly one authenticator wrapper before the endpoint.`);
@@ -83,7 +85,7 @@ export class Router {
   static reduceFunc(funcs) {
     if (!Array.isArray(funcs) || !funcs.every(f => f instanceof Function))
       throw new Error("reduceFunc expected an array of functions.");
-    const name = funcs.map(n => n.name[0].toUpperCase() + n.name.slice(1)).join("_");
+    const name = funcs.map(n => n.name ? n.name[0].toUpperCase() + n.name.slice(1) : "").join("_");
     const func = funcs.reduceRight((inner, wrapper) => wrapper(inner));
     Object.defineProperty(func, "name", { value: name });
     return func;
