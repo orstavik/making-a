@@ -69,6 +69,17 @@ export class Router {
       .join("\n");
   }
 
+  static fromRows(rows, authenticators) {
+    const endPoints = Object.create(null);
+    for (const [path, row] of Object.entries(rows)) {
+      if (!Array.isArray(row) || authenticators.has(row.at(-1)) ||
+          row.filter(fn => authenticators.has(fn)).length !== 1)
+        throw new Error(`${path} must have exactly one authenticator wrapper before the endpoint.`);
+      endPoints[path] = Router.reduceFunc(row);
+    }
+    return new Router(endPoints);
+  }
+
   static reduceFunc(funcs) {
     if (!Array.isArray(funcs) || !funcs.every(f => f instanceof Function))
       throw new Error("reduceFunc expected an array of functions.");
