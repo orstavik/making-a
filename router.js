@@ -1,8 +1,8 @@
 const ENDPOINT = Symbol("endpoint");
 
 function matchPath(tree, segs, i) {
-  if (i === segs.length - 1)
-    return tree[ENDPOINT] || tree["*"]?.[ENDPOINT];
+  if (i === segs.length)
+    return tree[ENDPOINT];
   let res = tree[segs[i]] ?? tree[":param"];
   if (res &&= matchPath(res, segs, i + 1))
     return res;
