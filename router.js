@@ -87,12 +87,12 @@ function checkRoutingTable(routingTable, auths, endPoints) {
     row = row.filter(Boolean);
     if (row.some(fn => !(fn instanceof Function)))
       throw new Error(`Routing table "${path}" must point to an array of functions.`);
-    const authWrappers = row.slice(0, -1).filter(fn => auths.has(fn));
+    const authWrappers = row.slice(0, -1).filter(fn => auths.includes(fn));
     if (!authWrappers.length)
       throw new Error(`Routing table "${path}" array must include one auth wrapper.`);
     if (authWrappers.length > 1)
       throw new Error(`Routing table "${path}" array includes two auth wrappers: ${authWrappers.map(fn => fn.name).join(", ")}.`);
-    const endPointI = row.findIndex(fn => endPoints.has(fn));
+    const endPointI = row.findIndex(fn => endPoints.includes(fn));
     if (endPointI === -1)
       throw new Error(`Routing table "${path}" must end with an endPoint function.`);
     if(endPointI < row.length - 1)

@@ -1,25 +1,29 @@
 <script id="worker" type="module">
   import { makeRouter } from "../router.js";
 
+  const getCookie = (req, name) => req.headers.get("Cookie")?.split(";")
+    .map(c => c.trim().split("=")).findLast(([k]) => k === name)?.[1];
+
+  const Auth = next => async (req, env, ctx) => {
+    const token = getCookie(req, "__Session__");
+    if (token !== "secret") return new Response("Unauthorized", { status: 401 });
+    return next(req, env, ctx);
+  };
   const Public = next => (req, env, ctx) => next(req, env, ctx);
-  const Auth = next => (req, env, ctx) =>
-    req.headers.get("Authorization") === `Bearer ${env.TOKEN}`
-      ? next(req, env, ctx)
-      : new Response("Unauthorized", { status: 401 });
+
+  const AUTHS = [Public, Auth];
 
   const hello = () => new Response("Hello Cloudflare!");
   const greet = (req, env) => new Response(`${env.GREETING}, ${req.params.name}!`);
-  const secret = () => new Response("Top secret");
+  const secret = req => new Response(`Top secret for ${req.userId}`);
 
-  const router = makeRouter(
-    {
-      "GET/hello": [Public, hello],
-      "GET/hello/:name": [Public, greet],
-      "GET/secret": [Auth, secret],
-    },
-    new Set([Public, Auth]),
-    new Set([hello, greet, secret]),
-  );
+  const ENDPOINTS = [hello, greet, secret];
+
+  const router = makeRouter({
+    "GET/hello": [Public, hello],
+    "GET/hello/:name": [Public, greet],
+    "GET/secret": [Auth, secret],
+  }, AUTHS, ENDPOINTS);
 
   //export async function onFetch(req, env, ctx) {
   window.onFetch = function onFetch(req, env, ctx) {
@@ -42,16 +46,22 @@
 
 <script type="module">
 
-  const env = { GREETING: "Hello", TOKEN: "demo-token" };
+  // Browser Request strips forbidden Cookie headers; attach Headers directly for testing.
+  const makeReq = (path, headers) => Object.defineProperty(
+    new Request("https://hello.workers.dev" + path),
+    "headers",
+    { value: new Headers(headers) },
+  );
+
+  const env = { GREETING: "Hello" };
   const ctx = { waitUntil() { } };
   const tests = [
-    [new Request("https://hello.workers.dev/hello"), 200, "Hello Cloudflare!"],
-    [new Request("https://hello.workers.dev/hello/world"), 200, "Hello, world!"],
-    [new Request("https://hello.workers.dev/secret"), 401, "Unauthorized"],
-    [new Request("https://hello.workers.dev/secret", {
-      headers: { Authorization: "Bearer demo-token" },
-    }), 200, "Top secret"],
-    [new Request("https://hello.workers.dev/missing"), 404, "Not found"],
+    [makeReq("/hello"), 200, "Hello Cloudflare!"],
+    [makeReq("/hello/world"), 200, "Hello, world!"],
+    [makeReq("/secret"), 401, "Unauthorized"],
+    [makeReq("/secret", { Cookie: "__Session__=badhack" }), 401, "Unauthorized"],
+    [makeReq("/secret", { Cookie: "theme=dark; __Session__=secret" }), 200, "Top secret for alice"],
+    [makeReq("/missing"), 404, "Not found"],
   ];
 
   for (const [req, expectedStatus, expectedBody] of tests) {

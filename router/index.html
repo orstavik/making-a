@@ -18,11 +18,11 @@
 import { makeRouter } from "../router.js";
 
 const Public = next => (...args) => next(...args);
-const authenticators = new Set([Public, GoogleAuth]);
-const endPoints = new Set([
+const authenticators = [Public, GoogleAuth];
+const endPoints =[
   fetchAsset, checkLogin, listAllUploadedImages, uploadImage, makeFilesJson,
   putToGithub, redirectToGoogle, logout, googleCallback, getFromGithub,
-]);
+];
 
 const routingTable = {
   "GET/admin/*":
@@ -130,13 +130,13 @@ Example:
   console.log = (...args) => { OG(...args); document.body.append(Object.assign(document.createElement("pre"), { textContent: args.join(" ") })) };
 
   const Public = next => (...args) => next(...args);
-  const authenticators = new Set([Public]);
+  const authenticators = [Public];
 
   const one = p => "one" + (p ? JSON.stringify(p) : "");
   const two = p => "two" + (p ? JSON.stringify(p) : "");
   const three = p => "three" + (p ? JSON.stringify(p) : "");
   const four = p => "four" + (p ? JSON.stringify(p) : "");
-  const endPoints = new Set([one, two, three, four]);
+  const endPoints = [one, two, three, four];
 
   const RouterTests = [
     {

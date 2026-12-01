@@ -18,11 +18,11 @@
 import { makeRouter } from "../router.js";
 
 const Public = next => (...args) => next(...args);
-const authenticators = new Set([Public, GoogleAuth]);
-const endPoints = new Set([
+const authenticators = [Public, GoogleAuth];
+const endPoints = [
   fetchAsset, checkLogin, listAllUploadedImages, uploadImage, makeFilesJson,
   putToGithub, redirectToGoogle, logout, googleCallback, getFromGithub,
-]);
+];
 
 const routingTable = {
   "GET/admin/*":
@@ -165,8 +165,8 @@ Example:
   const f = () => new Response("f");
 
   const Public = next => (...args) => next(...args);
-  const authenticators = new Set([Public, GoogleAuth]);
-  const endPoints = new Set([a, b, c, d, e, f]);
+  const authenticators = [Public, GoogleAuth];
+  const endPoints = [a, b, c, d, e, f];
   const routingTable = {
     "GET/*":                [Main, Public, a],
     "GET/admin/*":          [Main, GoogleAuth, b],
@@ -245,7 +245,7 @@ Example:
   const filteredRow = [null, anonymousAuthenticator, undefined, false, 0, ,
     next => (...args) => next(...args), anonymousEndpoint, null];
   const filteredRouter = makeRouter(
-    { "GET/filtered": filteredRow }, new Set([anonymousAuthenticator]), new Set([anonymousEndpoint])
+    { "GET/filtered": filteredRow }, [anonymousAuthenticator], [anonymousEndpoint]
   );
   check("filtered row with unnamed functions", filteredRouter.match("GET/filtered").func(), "filtered");
   check("original row is not mutated", filteredRow.length, 9);
