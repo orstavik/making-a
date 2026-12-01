@@ -1,12 +1,12 @@
 <h2>Router</h2>
 <div>
-  To set up a router, you need a map of path to endPoints:
+  Pass the routing table, the set of authenticator wrappers, and the set of endpoint functions to <code>makeRouter</code>.
 </div>
 <ol>
   <li>List the endPoint functions as [...wrapperFunction, endPointFunction],
     with exactly one wrapper from the authenticators set on each row.</li>
-  <li>Falsy entries and array holes are removed before validation; the last remaining
-    function is the endpoint. Functions may be unnamed.</li>
+  <li>Falsy entries and array holes are removed before validation. Each row must end
+    with a registered endpoint. Only the last function can be an endpoint. Functions may be unnamed.</li>
   <li>Public explicitly allows anonymous requests. Choose the wrapper order for each route.
     An earlier wrapper can return before the authenticator runs.</li>
   <li>The sequence of functions in the map is outermost wrapper to innermost endPointFunction.
@@ -15,10 +15,16 @@
 </ol>
 <h3>Example code</h3>
 <pre>
+import { makeRouter } from "../router.js";
+
 const Public = next => (...args) => next(...args);
 const authenticators = new Set([Public, GoogleAuth]);
+const endPoints = new Set([
+  fetchAsset, checkLogin, listAllUploadedImages, uploadImage, makeFilesJson,
+  putToGithub, redirectToGoogle, logout, googleCallback, getFromGithub,
+]);
 
-const endPoints = {
+const routingTable = {
   "GET/admin/*":
     [Main, GoogleAuth, fetchAsset],
   "GET/admin/checkLogin":
@@ -46,7 +52,7 @@ const endPoints = {
     [Main, Public, CacheOnSha, getFromGithub],
 };
 
-const router = Router.fromRows(endPoints, authenticators);
+const router = makeRouter(routingTable, authenticators, endPoints);
 </pre>
 
 <h2>Router Usage</h2>
@@ -118,7 +124,7 @@ Example:
 </ol>
 
 <script type="module">
-  import { Router } from "../router.js";
+  import { makeRouter } from "../router.js";
 
   const OG = console.log;
   console.log = (...args) => { OG(...args); document.body.append(Object.assign(document.createElement("pre"), { textContent: args.join(" ") })) };
@@ -130,11 +136,12 @@ Example:
   const two = p => "two" + (p ? JSON.stringify(p) : "");
   const three = p => "three" + (p ? JSON.stringify(p) : "");
   const four = p => "four" + (p ? JSON.stringify(p) : "");
+  const endPoints = new Set([one, two, three, four]);
 
   const RouterTests = [
     {
       name: "test1",
-      def: {
+      routingTable: {
         "GET/*": [Public, one],
         "GET/admin/*": [Public, two],
         "GET/data/aPath.json": [Public, three],
@@ -155,8 +162,8 @@ GET/*: Public_One[]`,
       ]
     }
   ]
-  for (let { name, def, routerToString, pairs } of RouterTests) {
-    const router = Router.fromRows(def, authenticators);
+  for (let { name, routingTable, routerToString, pairs } of RouterTests) {
+    const router = makeRouter(routingTable, authenticators, endPoints);
     console.log("SETUP", router.toString() === routerToString);
     for (let { pathname, res } of pairs) {
       const { func, params } = router.match("GET" + pathname);

@@ -17,13 +17,14 @@ function makeParams(names, segs) {
   return params;
 }
 
-export class Router {
+class Router {
   #flat = {};
   #tree = {};
   #flatTree = {};
 
-  constructor(endPoints) {
-    for (let [pathRaw, func] of Object.entries(endPoints)) {
+  constructor(routingTable) {
+    for (let [pathRaw, row] of Object.entries(routingTable)) {
+      const func = Router.reduceFunc(row.filter(Boolean));
       if (pathRaw.match(/^\/|\/$|\/\:\/|\*(?!$)/gi))
         throw new Error(`Path cannot start or end with "/", or contain "/:/" or "*": ${pathRaw}`);
       const segsRaw = pathRaw.split("/");
@@ -69,16 +70,6 @@ export class Router {
       .join("\n");
   }
 
-  static fromRows(rows, auths) {
-    const endPoints = Object.create(null);
-    for (let [path, row] of Object.entries(rows)) {
-      if (!Array.isArray(row) || row.filter(fn => auths.has(fn)).length !== 1)
-        throw new Error(`${path} must point to an array of functions with exactly one auth wrapper before the endpoint.`);
-      endPoints[path] = Router.reduceFunc(row.filter(Boolean));
-    }
-    return new Router(endPoints);
-  }
-
   static reduceFunc(funcs) {
     if (!Array.isArray(funcs) || !funcs.every(f => f instanceof Function))
       throw new Error("reduceFunc expected an array of functions.");
@@ -87,4 +78,29 @@ export class Router {
     Object.defineProperty(func, "name", { value: name });
     return func;
   }
+}
+
+function checkRoutingTable(routingTable, auths, endPoints) {
+  for (let [path, row] of Object.entries(routingTable)) {
+    if (!Array.isArray(row))
+      throw new Error(`Routing table "${path}" must point to an array of functions.`);
+    row = row.filter(Boolean);
+    if (row.some(fn => !(fn instanceof Function)))
+      throw new Error(`Routing table "${path}" must point to an array of functions.`);
+    const authWrappers = row.slice(0, -1).filter(fn => auths.has(fn));
+    if (!authWrappers.length)
+      throw new Error(`Routing table "${path}" array must include one auth wrapper.`);
+    if (authWrappers.length > 1)
+      throw new Error(`Routing table "${path}" array includes two auth wrappers: ${authWrappers.map(fn => fn.name).join(", ")}.`);
+    const endPointI = row.findIndex(fn => endPoints.has(fn));
+    if (endPointI === -1)
+      throw new Error(`Routing table "${path}" must end with an endPoint function.`);
+    if(endPointI < row.length - 1)
+      throw new Error(`Routing table "${path}" uses endPoint as routing wrapper "${row[endPointI].name}".`);
+  }
+}
+
+export function makeRouter(routingTable, auths, endPoints) {
+  checkRoutingTable(routingTable, auths, endPoints);
+  return new Router(routingTable, auths);
 }
