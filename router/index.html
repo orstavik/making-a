@@ -21,31 +21,20 @@ const Public = next => (...args) => next(...args);
 const authenticators = new Set([Public, GoogleAuth]);
 
 const endPoints = {
-  "GET/admin/*":
-    [Main, GoogleAuth, fetchAsset],
-  "GET/admin/checkLogin":
-    [Main, GoogleAuth, checkLogin],
-  "GET/admin/uploaded-images":
-    [Main, GoogleAuth, listAllUploadedImages],
-  "GET/admin/uploadImageURL":
-    [Main, GoogleAuth, uploadImage],
-  "GET/admin/files.json":
-    [Main, GoogleAuth, ShaETag, CacheOnSha, makeFilesJson],
-  "POST/admin/addFile":
-    [Main, GoogleAuth, putToGithub],
+  "GET/admin/*":               [Main, GoogleAuth, fetchAsset],
+  "GET/admin/checkLogin":      [Main, GoogleAuth, checkLogin],
+  "GET/admin/uploaded-images": [Main, GoogleAuth, listAllUploadedImages],
+  "GET/admin/uploadImageURL":  [Main, GoogleAuth, uploadImage],
+  "GET/admin/files.json":      [Main, GoogleAuth, ShaETag, CacheOnSha, makeFilesJson],
+  "POST/admin/addFile":        [Main, GoogleAuth, putToGithub],
 
-  "GET/data/*":
-    [Main, SameSite, Public, fetchAsset],
+  "GET/data/*":                [Main, SameSite, Public, fetchAsset],
 
-  "GET/auth/login":
-    [Main, Public, redirectToGoogle],
-  "GET/auth/logout":
-    [Main, Public, logout],
-  "GET/auth/callback":
-    [Main, Public, googleCallback],
+  "GET/auth/login":            [Main, Public, redirectToGoogle],
+  "GET/auth/logout":           [Main, Public, logout],
+  "GET/auth/callback":         [Main, Public, googleCallback],
 
-  "GET/v/:sha/*":
-    [Main, Public, CacheOnSha, getFromGithub],
+  "GET/v/:sha/*":              [Main, Public, CacheOnSha, getFromGithub],
 };
 
 const router = createRouter(endPoints, authenticators);
@@ -59,6 +48,7 @@ const router = createRouter(endPoints, authenticators);
   <li>The router will match the route to an endPoint `{func, names, params}`, or undefined.</li>
   <li>For a route like GET/user/:user/role/:role matched against a path like /user/bob/role/boss,
     the params object will be {2: "bob", user: "bob", 4: "boss", role: "boss"}.</li>
+  <li><code>router.toString()</code> lists the original routes and composed handler names in priority order.</li>
 </ol>
 <h3>Example code</h3>
 <pre>
@@ -142,6 +132,11 @@ Example:
         "GET/data/aPath.json": [Public, three],
         "GET/v/:sha/*": [Public, four],
       },
+      routerToString:
+        `GET/admin/*: Public_Two
+GET/data/aPath.json: Public_Three
+GET/v/:sha/*: Public_Four
+GET/*: Public_One`,
       pairs: [
         { pathname: '/v/sha1234/bob', res: 'four{"2":"sha1234","sha":"sha1234"}' },
         { pathname: '/404', res: 'one{}' },
@@ -152,9 +147,9 @@ Example:
       ]
     }
   ]
-  for (let { name, def, pairs } of RouterTests) {
+  for (let { name, def, routerToString, pairs } of RouterTests) {
     const router = createRouter(def, authenticators);
-    console.log("SETUP", typeof router === "function");
+    console.log("SETUP", router.toString() === routerToString);
     for (let { pathname, res } of pairs) {
       const { func, params } = router("GET" + pathname);
       const output = func(params).toString();

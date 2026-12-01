@@ -65,7 +65,7 @@ class Router {
     const sortable = (s) => s.replace(":", '\uFFFE').replace("*", '\uFFFF');
     return Object.entries({ ...this.#flat, ...this.#flatTree })
       .sort(([a], [b]) => (a = sortable(a)) < (b = sortable(b)) ? -1 : a > b ? 1 : 0)
-      .map(([path, { func, names }]) => path + ": " + func.name + "[" + (names || "") + "]")
+      .map(([path, { func, pathRaw }]) => (pathRaw ?? path) + ": " + func.name)
       .join("\n");
   }
 
@@ -94,5 +94,7 @@ class Router {
 
 export function createRouter(rows, authenticators) {
   const instance = Router.fromRows(rows, authenticators);
-  return function router(path) { return instance.match(path); };
+  function router(path) { return instance.match(path); }
+  router.toString = () => instance.toString();
+  return router;
 }
