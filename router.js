@@ -17,7 +17,7 @@ function makeParams(names, segs) {
   return params;
 }
 
-export class Router {
+class Router {
   #flat = {};
   #tree = {};
   #flatTree = {};
@@ -90,4 +90,9 @@ export class Router {
     Object.defineProperty(func, "name", { value: name });
     return func;
   }
+}
+
+export function createRouter(rows, authenticators) {
+  const instance = Router.fromRows(rows, authenticators);
+  return function router(path) { return instance.match(path); };
 }

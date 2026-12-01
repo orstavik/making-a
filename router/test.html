@@ -15,6 +15,8 @@
 </ol>
 <h3>Example code</h3>
 <pre>
+import { createRouter } from "../router.js";
+
 const Public = next => (...args) => next(...args);
 const authenticators = new Set([Public, GoogleAuth]);
 
@@ -46,7 +48,7 @@ const endPoints = {
     [Main, Public, CacheOnSha, getFromGithub],
 };
 
-const router = Router.fromRows(endPoints, authenticators);
+const router = createRouter(endPoints, authenticators);
 </pre>
 
 <h2>Router Usage</h2>
@@ -61,7 +63,7 @@ const router = Router.fromRows(endPoints, authenticators);
 <h3>Example code</h3>
 <pre>
 async function onFetch(req, env, ctx) {
-  const endPoint = router.match(req.method + new URL(req.url).pathname);
+  const endPoint = router(req.method + new URL(req.url).pathname);
   if (!endPoint)
     return new Response("Not found", { status: 404 });
   const { func, params } = endPoint;
@@ -118,7 +120,7 @@ Example:
 </ol>
 
 <script type="module">
-  import { Router } from "../router.js";
+  import { createRouter } from "../router.js";
 
   // These checks stand in for application authentication, CSRF, caching, and access checks.
   const Main = next => async (req, env, ctx) => {
@@ -168,10 +170,10 @@ Example:
     "GET/v/:sha/*":         [Main, Public, ETag, ReadAccess, e],
     "POST/admin/:id":       [Main, GoogleAuth, SameSite, ReadAccess, f],
   };
-  const router = Router.fromRows(endPoints, authenticators);
+  const router = createRouter(endPoints, authenticators);
 
   async function onFetch(req, env, ctx) {
-    const endPoint = router.match(req.method + new URL(req.url).pathname);
+    const endPoint = router(req.method + new URL(req.url).pathname);
     if (!endPoint) return new Response("Not found", { status: 404 });
     req.params = endPoint.params;
     return endPoint.func(req, env, ctx);
@@ -218,7 +220,7 @@ Example:
   ]) {
     let message;
     try {
-      Router.fromRows({ "GET/invalid": row }, authenticators);
+      createRouter({ "GET/invalid": row }, authenticators);
     } catch (error) {
       message = error.message;
     }
@@ -228,8 +230,8 @@ Example:
   const anonymousAuthenticator = [next => (...args) => next(...args)][0];
   const filteredRow = [null, anonymousAuthenticator, undefined, false, 0, ,
     next => (...args) => next(...args), () => "filtered", null];
-  const filteredRouter = Router.fromRows({ "GET/filtered": filteredRow }, new Set([anonymousAuthenticator]));
-  check("filtered row with unnamed functions", filteredRouter.match("GET/filtered").func(), "filtered");
+  const filteredRouter = createRouter({ "GET/filtered": filteredRow }, new Set([anonymousAuthenticator]));
+  check("filtered row with unnamed functions", filteredRouter("GET/filtered").func(), "filtered");
   check("original row is not mutated", filteredRow.length, 9);
 
   for (const test of cases) {
@@ -243,16 +245,17 @@ Example:
     check(`${test.name} body`, await response.text(), test.body);
     check(`${test.name} ETag`, response.headers.get("ETag"), test.etag ?? null);
   }
-  const params = router.match("GET/v/allowed/file").params;
+  const params = router("GET/v/allowed/file").params;
   check("named parameter", params.sha, "allowed");
   check("positional parameter", params[2], "allowed");
-  check("router description", router.toString(),
-    `GET/admin/checkLogin: Main_GoogleAuth_C[]
-GET/admin/*: Main_GoogleAuth_B[]
-GET/data/:param: Main_SameSite_Public_ETag_D[,,file]
-GET/v/:param/*: Main_Public_ETag_ReadAccess_E[,,sha]
-GET/*: Main_Public_A[]
-POST/admin/:param: Main_GoogleAuth_SameSite_ReadAccess_F[,,id]`);
+  check("unmatched path", router("DELETE/missing"), undefined);
+  let invalidPathMessage;
+  try {
+    router("/invalid");
+  } catch (error) {
+    invalidPathMessage = error.message;
+  }
+  check("invalid path", invalidPathMessage, 'Path cannot start with "/": /invalid');
 
   const loggedErrors = [];
   const originalError = console.error;
