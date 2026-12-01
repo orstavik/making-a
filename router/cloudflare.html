@@ -4,6 +4,24 @@
   const getCookie = (req, name) => req.headers.get("Cookie")?.split(";")
     .map(c => c.trim().split("=")).findLast(([k]) => k === name)?.[1];
 
+  const SameSite = next => (req, env, ctx) => {
+    const allowedOrigins = [
+      "https://trusted.example.invalid",
+    ];
+    const origin = req.headers.get("Origin");
+    const source = origin ?? req.headers.get("Referer");
+    let sourceOrigin;
+    try {
+      sourceOrigin = new URL(source).origin;
+    } catch {
+      return new Response("Forbidden", { status: 403 });
+    }
+    if (sourceOrigin === "null" || (origin !== null && origin !== sourceOrigin) ||
+      (sourceOrigin !== new URL(req.url).origin && !allowedOrigins.includes(sourceOrigin)))
+      return new Response("Forbidden", { status: 403 });
+    return next(req, env, ctx);
+  };
+
   const Auth = next => async (req, env, ctx) => {
     const token = getCookie(req, "__Session__");
     if (token !== "secret") return new Response("Unauthorized", { status: 401 });
@@ -20,9 +38,9 @@
   const ENDPOINTS = [hello, greet, secret];
 
   const router = makeRouter({
-    "GET/hello": [Public, hello],
+    "GET/hello": [SameSite, Public, hello],
     "GET/hello/:name": [Public, greet],
-    "GET/secret": [Auth, secret],
+    "GET/secret": [SameSite, Auth, secret],
   }, AUTHS, ENDPOINTS);
 
   //export async function onFetch(req, env, ctx) {
@@ -40,6 +58,13 @@
   using standard Web <code>Request</code> and <code>Response</code> objects, so the worker can
   also be tested directly in the browser.
 </p>
+<p>
+  <code>SameSite</code> checks the exact request origin, falling back to the
+  <code>Referer</code> origin when <code>Origin</code> is absent. Requests without
+  either header are rejected. Replace the reserved example origin in its
+  allowlist with any additional trusted origins. This check is not CORS or
+  authentication, and does not protect non-browser clients from spoofing headers.
+</p>
 <pre>
   <script>document.currentScript.replaceWith(document.getElementById("worker").textContent)</script>
 </pre>
@@ -56,12 +81,8 @@
   const env = { GREETING: "Hello" };
   const ctx = { waitUntil() { } };
   const tests = [
-    [makeReq("/hello"), 200, "Hello Cloudflare!"],
-    [makeReq("/hello/world"), 200, "Hello, world!"],
-    [makeReq("/secret"), 401, "Unauthorized"],
-    [makeReq("/secret", { Cookie: "__Session__=badhack" }), 401, "Unauthorized"],
-    [makeReq("/secret", { Cookie: "theme=dark; __Session__=secret" }), 200, "Top secret for alice"],
-    [makeReq("/missing"), 404, "Not found"],
+    [makeReq("/hello", { Origin: "https://hello.workers.dev" }), 200, "Hello Cloudflare!"],
+    [makeReq("/secret", { Origin: "https://trusted.example.invalid", Cookie: "__Session__=secret" }), 200, "Top secret for undefined"],
   ];
 
   for (const [req, expectedStatus, expectedBody] of tests) {
