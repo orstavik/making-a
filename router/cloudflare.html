@@ -1,0 +1,64 @@
+<script id="worker" type="module">
+  import { makeRouter } from "../router.js";
+
+  const Public = next => (req, env, ctx) => next(req, env, ctx);
+  const Auth = next => (req, env, ctx) =>
+    req.headers.get("Authorization") === `Bearer ${env.TOKEN}`
+      ? next(req, env, ctx)
+      : new Response("Unauthorized", { status: 401 });
+
+  const hello = () => new Response("Hello Cloudflare!");
+  const greet = (req, env) => new Response(`${env.GREETING}, ${req.params.name}!`);
+  const secret = () => new Response("Top secret");
+
+  const router = makeRouter(
+    {
+      "GET/hello": [Public, hello],
+      "GET/hello/:name": [Public, greet],
+      "GET/secret": [Auth, secret],
+    },
+    new Set([Public, Auth]),
+    new Set([hello, greet, secret]),
+  );
+
+  //export async function onFetch(req, env, ctx) {
+  window.onFetch = function onFetch(req, env, ctx) {
+    const endPoint = router.match(req.method + new URL(req.url).pathname);
+    if (!endPoint) return new Response("Not found", { status: 404 });
+    req.params = endPoint.params;
+    return endPoint.func(req, env, ctx);
+  };
+</script>
+
+<h2>Hello Cloudflare route</h2>
+<p>
+  Cloudflare Workers handle requests with <code>export default { fetch(req, env, ctx) }</code>
+  using standard Web <code>Request</code> and <code>Response</code> objects, so the worker can
+  also be tested directly in the browser.
+</p>
+<pre>
+  <script>document.currentScript.replaceWith(document.getElementById("worker").textContent)</script>
+</pre>
+
+<script type="module">
+
+  const env = { GREETING: "Hello", TOKEN: "demo-token" };
+  const ctx = { waitUntil() { } };
+  const tests = [
+    [new Request("https://hello.workers.dev/hello"), 200, "Hello Cloudflare!"],
+    [new Request("https://hello.workers.dev/hello/world"), 200, "Hello, world!"],
+    [new Request("https://hello.workers.dev/secret"), 401, "Unauthorized"],
+    [new Request("https://hello.workers.dev/secret", {
+      headers: { Authorization: "Bearer demo-token" },
+    }), 200, "Top secret"],
+    [new Request("https://hello.workers.dev/missing"), 404, "Not found"],
+  ];
+
+  for (const [req, expectedStatus, expectedBody] of tests) {
+    const res = await window.onFetch(req, env, ctx);
+    const body = await res.text();
+    const ok = res.status === expectedStatus && body === expectedBody;
+    console.log(`${ok ? "PASS" : "FAIL"} ${req.method} ${new URL(req.url).pathname} -> ${res.status} ${body}`);
+    if (!ok) console.error(`Expected ${expectedStatus} ${JSON.stringify(expectedBody)}, got ${res.status} ${JSON.stringify(body)}`);
+  }
+</script>
