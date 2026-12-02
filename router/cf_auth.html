@@ -4,24 +4,6 @@
   const getCookie = (req, name) => req.headers.get("Cookie")?.split(";")
     .map(c => c.trim().split("=")).findLast(([k]) => k === name)?.[1];
 
-  const SameSite = next => (req, env, ctx) => {
-    const allowedOrigins = [
-      "https://trusted.example.invalid",
-    ];
-    const origin = req.headers.get("Origin");
-    const source = origin ?? req.headers.get("Referer");
-    let sourceOrigin;
-    try {
-      sourceOrigin = new URL(source).origin;
-    } catch {
-      return new Response("Forbidden", { status: 403 });
-    }
-    if (sourceOrigin === "null" || (origin !== null && origin !== sourceOrigin) ||
-      (sourceOrigin !== new URL(req.url).origin && !allowedOrigins.includes(sourceOrigin)))
-      return new Response("Forbidden", { status: 403 });
-    return next(req, env, ctx);
-  };
-
   const Auth = next => async (req, env, ctx) => {
     const token = getCookie(req, "__Session__");
     if (token !== "secret") return new Response("Unauthorized", { status: 401 });
@@ -35,35 +17,33 @@
   const greet = (req, env) => new Response(`${env.GREETING}, ${req.params.name}!`);
   const secret = req => new Response(`Top secret for ${req.userId}`);
 
-  const ENDPOINTS = [hello, greet, secret];
-
   const router = makeRouter({
-    "GET/hello": [SameSite, Public, hello],
+    "GET/hello": [Public, hello],
     "GET/hello/:name": [Public, greet],
-    "GET/secret": [SameSite, Auth, secret],
-  }, AUTHS, ENDPOINTS);
+    "GET/secret": [Auth, secret],
+  }, AUTHS);
 
-  //export async function onFetch(req, env, ctx) {
-  window.onFetch = function onFetch(req, env, ctx) {
-    const endPoint = router.match(req.method + new URL(req.url).pathname);
-    if (!endPoint) return new Response("Not found", { status: 404 });
-    req.params = endPoint.params;
-    return endPoint.func(req, env, ctx);
-  };
+  export default window.worker = {   //drop "window.worker =", it is just for browser testing
+    async fetch(req, env, ctx) {
+      Object.defineProperty(req, "url", { value: new URL(req.url) }); //we do this always..
+      const endPoint = router.match(req.method + req.url.pathname);
+      if (!endPoint)
+        return new Response("Not found", { status: 404 });
+      req.params = endPoint.params;
+      try {
+        return await endPoint.func(req, env, ctx);
+      } catch (e) {
+        console.error(e); //this is the only place we catch errors, so we can log them.
+        return new Response("Error", { status: 500 }); //always return a generic error to the client, never the actual error. simpler. safer.
+      }
+    }
+  }
 </script>
 
-<h2>Hello Cloudflare route</h2>
+<h2>Cloudflare Router Example</h2>
 <p>
-  Cloudflare Workers handle requests with <code>export default { fetch(req, env, ctx) }</code>
-  using standard Web <code>Request</code> and <code>Response</code> objects, so the worker can
-  also be tested directly in the browser.
-</p>
-<p>
-  <code>SameSite</code> checks the exact request origin, falling back to the
-  <code>Referer</code> origin when <code>Origin</code> is absent. Requests without
-  either header are rejected. Replace the reserved example origin in its
-  allowlist with any additional trusted origins. This check is not CORS or
-  authentication, and does not protect non-browser clients from spoofing headers.
+  This page shows a minimal Worker using <code>makeRouter</code> with one public route and one authenticated route.
+  The worker is exported as <code>fetch(req, env, ctx)</code> and can be tested in the browser.
 </p>
 <pre>
   <script>document.currentScript.replaceWith(document.getElementById("worker").textContent)</script>
@@ -86,7 +66,7 @@
   ];
 
   for (const [req, expectedStatus, expectedBody] of tests) {
-    const res = await window.onFetch(req, env, ctx);
+    const res = await window.worker.fetch(req, env, ctx);
     const body = await res.text();
     const ok = res.status === expectedStatus && body === expectedBody;
     console.log(`${ok ? "PASS" : "FAIL"} ${req.method} ${new URL(req.url).pathname} -> ${res.status} ${body}`);

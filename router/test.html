@@ -41,7 +41,6 @@
 
   const Public = next => (...args) => next(...args);
   const authenticators = [Public, GoogleAuth];
-  const endPoints = [a, b, c, d, e, f];
   const routingTable = {
     "GET/*":                [Main, Public, a],
     "GET/admin/*":          [Main, GoogleAuth, b],
@@ -50,8 +49,8 @@
     "GET/v/:sha/*":         [Main, Public, ETag, ReadAccess, e],
     "POST/admin/:id":       [Main, GoogleAuth, SameSite, ReadAccess, f],
   };
-  const router = makeRouter(routingTable, authenticators, endPoints);
-  Object.assign(window, { Main, GoogleAuth, Public, a, b, authenticators, endPoints, router });
+  const router = makeRouter(routingTable, authenticators);
+  Object.assign(window, { Main, GoogleAuth, Public, a, b, authenticators, router });
 </script>
 
 <script id="onFetch" type="module">
@@ -65,13 +64,13 @@
 
 <h2>Router</h2>
 <div>
-  Pass the routing table, the set of authenticator wrappers, and the set of endpoint functions to <code>makeRouter</code>.
+  Pass the routing table and the set of authenticator wrappers to <code>makeRouter</code>.
 </div>
 <ol>
   <li>List the endPoint functions as [...wrapperFunction, endPointFunction],
     with exactly one wrapper from the authenticators set on each row.</li>
-  <li>Falsy entries and array holes are removed before validation. Each row must end
-    with a registered endpoint. Only the last function can be an endpoint. Functions may be unnamed.</li>
+  <li>Falsy entries and array holes are removed before validation. Only the last
+    function can be an endpoint. Functions may be unnamed.</li>
   <li>Public explicitly allows anonymous requests. Choose the wrapper order for each route.
     An earlier wrapper can return before the authenticator runs.</li>
   <li>The sequence of functions in the map is outermost wrapper to innermost endPointFunction.
@@ -147,7 +146,7 @@ Example:
 <script type="module">
   import { makeRouter } from "../router.js";
 
-  const { Main, GoogleAuth, Public, a, b, authenticators, endPoints, router, onFetch } = window;
+  const { Main, GoogleAuth, Public, a, b, authenticators, router, onFetch } = window;
 
   const env = { googleToken: "valid-token", etag: '"version-1"', readable: ["allowed"] };
   const auth = { Authorization: "Bearer valid-token" };
@@ -181,7 +180,6 @@ Example:
   }
   const missingAuth = "array must include one auth wrapper.";
   const repeatedAuth = "array includes two auth wrappers: Public, Public.";
-  const missingEndpoint = "must end with an endPoint function.";
   for (const [name, row, reason] of [
     ["non-array row", a, "must point to an array of functions."],
     ["non-function in row", [Public, 1, a], "must point to an array of functions."],
@@ -192,13 +190,11 @@ Example:
     ["authenticator in endpoint position", [Main, Public], missingAuth],
     ["missing endpoint after filtering", [Public, , undefined], missingAuth],
     ["repeated authenticator after filtering", [Public, null, Public, a], repeatedAuth],
-    ["unregistered endpoint", [Public, () => "unknown"], missingEndpoint],
-    ["authenticator after another authenticator", [Public, GoogleAuth], missingEndpoint],
     ["endpoint used as a wrapper", [Public, a, b], 'uses endPoint as routing wrapper "a".'],
   ]) {
     let message;
     try {
-      makeRouter({ "GET/invalid": row }, authenticators, endPoints);
+      makeRouter({ "GET/a": [Public, a], "GET/invalid": row }, authenticators);
     } catch (error) {
       message = error.message;
     }
@@ -210,7 +206,7 @@ Example:
   const filteredRow = [null, anonymousAuthenticator, undefined, false, 0, ,
     next => (...args) => next(...args), anonymousEndpoint, null];
   const filteredRouter = makeRouter(
-    { "GET/filtered": filteredRow }, [anonymousAuthenticator], [anonymousEndpoint]
+    { "GET/filtered": filteredRow }, [anonymousAuthenticator]
   );
   check("filtered row with unnamed functions", filteredRouter.match("GET/filtered").func(), "filtered");
   check("original row is not mutated", filteredRow.length, 9);

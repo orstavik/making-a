@@ -8,8 +8,7 @@
   const two = p => "two" + (p ? JSON.stringify(p) : "");
   const three = p => "three" + (p ? JSON.stringify(p) : "");
   const four = p => "four" + (p ? JSON.stringify(p) : "");
-  const endPoints = [one, two, three, four];
-
+  
   const routingTable = {
     "GET/*": [Public, one],
     "GET/admin/*": [Public, two],
@@ -17,18 +16,18 @@
     "GET/v/:sha/*": [Public, four],
   };
 
-  window.router = makeRouter(routingTable, authenticators, endPoints);
+  window.router = makeRouter(routingTable, authenticators);
 </script>
 
 <h2>Router</h2>
 <div>
-  Pass the routing table, the set of authenticator wrappers, and the set of endpoint functions to <code>makeRouter</code>.
+  Pass the routing table and the set of authenticator wrappers to <code>makeRouter</code>.
 </div>
 <ol>
   <li>List the endPoint functions as [...wrapperFunction, endPointFunction],
     with exactly one wrapper from the authenticators set on each row.</li>
-  <li>Falsy entries and array holes are removed before validation. Each row must end
-    with a registered endpoint. Only the last function can be an endpoint. Functions may be unnamed.</li>
+  <li>Falsy entries and array holes are removed before validation. Only the last
+    function can be an endpoint. Functions may be unnamed.</li>
   <li>Public explicitly allows anonymous requests. Choose the wrapper order for each route.
     An earlier wrapper can return before the authenticator runs.</li>
   <li>The sequence of functions in the map is outermost wrapper to innermost endPointFunction.

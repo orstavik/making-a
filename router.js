@@ -80,7 +80,7 @@ class Router {
   }
 }
 
-function checkRoutingTable(routingTable, auths, endPoints) {
+function checkRoutingTable(routingTable, auths) {
   for (let [path, row] of Object.entries(routingTable)) {
     if (!Array.isArray(row))
       throw new Error(`Routing table "${path}" must point to an array of functions.`);
@@ -92,15 +92,17 @@ function checkRoutingTable(routingTable, auths, endPoints) {
       throw new Error(`Routing table "${path}" array must include one auth wrapper.`);
     if (authWrappers.length > 1)
       throw new Error(`Routing table "${path}" array includes two auth wrappers: ${authWrappers.map(fn => fn.name).join(", ")}.`);
+  }
+  const endPoints = Object.values(routingTable).map(row => row.filter(Boolean).at(-1));
+  for (let [path, row] of Object.entries(routingTable)) {
+    row = row.filter(Boolean);
     const endPointI = row.findIndex(fn => endPoints.includes(fn));
-    if (endPointI === -1)
-      throw new Error(`Routing table "${path}" must end with an endPoint function.`);
-    if(endPointI < row.length - 1)
+    if(endPointI < (row.length - 1))
       throw new Error(`Routing table "${path}" uses endPoint as routing wrapper "${row[endPointI].name}".`);
   }
 }
 
-export function makeRouter(routingTable, auths, endPoints) {
-  checkRoutingTable(routingTable, auths, endPoints);
-  return new Router(routingTable, auths);
+export function makeRouter(routingTable, auths) {
+  checkRoutingTable(routingTable, auths);
+  return new Router(routingTable);
 }
