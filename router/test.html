@@ -1,129 +1,4 @@
-<h2>Router</h2>
-<div>
-  Pass the routing table, the set of authenticator wrappers, and the set of endpoint functions to <code>makeRouter</code>.
-</div>
-<ol>
-  <li>List the endPoint functions as [...wrapperFunction, endPointFunction],
-    with exactly one wrapper from the authenticators set on each row.</li>
-  <li>Falsy entries and array holes are removed before validation. Each row must end
-    with a registered endpoint. Only the last function can be an endpoint. Functions may be unnamed.</li>
-  <li>Public explicitly allows anonymous requests. Choose the wrapper order for each route.
-    An earlier wrapper can return before the authenticator runs.</li>
-  <li>The sequence of functions in the map is outermost wrapper to innermost endPointFunction.
-    This establishes a visual pattern in the definition map that is easy to read.</li>
-  <li>Add the HTTP method (GET, POST) as the first path/route segment.</li>
-</ol>
-<h3>Example code</h3>
-<pre>
-import { makeRouter } from "../router.js";
-
-const Public = next => (...args) => next(...args);
-const authenticators = [Public, GoogleAuth];
-const endPoints = [
-  fetchAsset, checkLogin, listAllUploadedImages, uploadImage, makeFilesJson,
-  putToGithub, redirectToGoogle, logout, googleCallback, getFromGithub,
-];
-
-const routingTable = {
-  "GET/admin/*":
-    [Main, GoogleAuth, fetchAsset],
-  "GET/admin/checkLogin":
-    [Main, GoogleAuth, checkLogin],
-  "GET/admin/uploaded-images":
-    [Main, GoogleAuth, listAllUploadedImages],
-  "GET/admin/uploadImageURL":
-    [Main, GoogleAuth, uploadImage],
-  "GET/admin/files.json":
-    [Main, GoogleAuth, ShaETag, CacheOnSha, makeFilesJson],
-  "POST/admin/addFile":
-    [Main, GoogleAuth, putToGithub],
-
-  "GET/data/*":
-    [Main, SameSite, Public, fetchAsset],
-
-  "GET/auth/login":
-    [Main, Public, redirectToGoogle],
-  "GET/auth/logout":
-    [Main, Public, logout],
-  "GET/auth/callback":
-    [Main, Public, googleCallback],
-
-  "GET/v/:sha/*":
-    [Main, Public, CacheOnSha, getFromGithub],
-};
-
-const router = makeRouter(routingTable, authenticators, endPoints);
-</pre>
-
-<h2>Router Usage</h2>
-<div>
-  The router is used in the onFetch function as follows:
-</div>
-<ol>
-  <li>The router will match the route to an endPoint `{func, names, params}`, or undefined.</li>
-  <li>For a route like GET/user/:user/role/:role matched against a path like /user/bob/role/boss,
-    the params object will be {2: "bob", user: "bob", 4: "boss", role: "boss"}.</li>
-</ol>
-<h3>Example code</h3>
-<pre>
-async function onFetch(req, env, ctx) {
-  const endPoint = router.match(req.method + new URL(req.url).pathname);
-  if (!endPoint)
-    return new Response("Not found", { status: 404 });
-  const { func, params } = endPoint;
-  req.params = params;
-  return func(req, env, ctx);
-}
-</pre>
-
-<h2>Router priority:</h2>
-<div>"/fixed/path" before "/:param/path" before "/fallback/*".</div>
-<ol>
-  <lh>Router priority:</lh>
-  <li>fixed endPoint "whatever/something"</li>
-  <li>param endPoint "whatever/:param"</li>
-  <li>fixed fallback "whatever/*"</li>
-  <li>param fallback ":param/*"</li>
-</ol>
-
-Example:
-<pre>
-{
-  "/admin": 1,
-  "/admin/*": 3,
-  "/admin/manifest.json": 1,
-  "/admin/files/*": 3,
-  "/admin/files/hello.txt": 1,
-  "/user/root": 1,
-  "/user/:user": 2,
-  "/user/:user/something": 1,
-  "/user/:user/else": 1,
-  "/user/:user/*": 4,
-  "/user/root/something": 1,
-}
-</pre>
-
-<ol>
-  <li>"/admin" vs "/admin/*":
-    We want the index.html of "example.com/admin" to be separate from
-    the function that parses paths like "example.com/admin/selection/this?or=that".
-  </li>
-  <li>"/admin/*" vs "/admin/manifest.json":
-    We want to be able to override the "/admin/" generic handler for specific paths.
-  </li>
-  <li>"/admin/*" vs "/admin/files/*" vs "/admin/files/hello.txt":
-    More precise routes override less precise routes.
-  </li>
-  <li>"/admin/user/root" vs "/admin/user/:user":
-    Static routes override param routes.
-  </li>
-  <li>"/admin/user/:user" vs "/admin/user/*":
-    /admin/user/bob => /admin/user/:user <br>
-    /admin/user/bob/something => /admin/user/*
-  </li>
-</ol>
-
-<script type="module">
+<script id="demo" type="module">
   import { makeRouter } from "../router.js";
 
   // These checks stand in for application authentication, CSRF, caching, and access checks.
@@ -176,13 +51,103 @@ Example:
     "POST/admin/:id":       [Main, GoogleAuth, SameSite, ReadAccess, f],
   };
   const router = makeRouter(routingTable, authenticators, endPoints);
+  Object.assign(window, { Main, GoogleAuth, Public, a, b, authenticators, endPoints, router });
+</script>
 
-  async function onFetch(req, env, ctx) {
-    const endPoint = router.match(req.method + new URL(req.url).pathname);
+<script id="onFetch" type="module">
+  window.onFetch = async function onFetch(req, env, ctx) {
+    const endPoint = window.router.match(req.method + new URL(req.url).pathname);
     if (!endPoint) return new Response("Not found", { status: 404 });
     req.params = endPoint.params;
     return endPoint.func(req, env, ctx);
-  }
+  };
+</script>
+
+<h2>Router</h2>
+<div>
+  Pass the routing table, the set of authenticator wrappers, and the set of endpoint functions to <code>makeRouter</code>.
+</div>
+<ol>
+  <li>List the endPoint functions as [...wrapperFunction, endPointFunction],
+    with exactly one wrapper from the authenticators set on each row.</li>
+  <li>Falsy entries and array holes are removed before validation. Each row must end
+    with a registered endpoint. Only the last function can be an endpoint. Functions may be unnamed.</li>
+  <li>Public explicitly allows anonymous requests. Choose the wrapper order for each route.
+    An earlier wrapper can return before the authenticator runs.</li>
+  <li>The sequence of functions in the map is outermost wrapper to innermost endPointFunction.
+    This establishes a visual pattern in the definition map that is easy to read.</li>
+  <li>Add the HTTP method (GET, POST) as the first path/route segment.</li>
+</ol>
+<h3>Example code</h3>
+<pre>
+  <script>document.currentScript.replaceWith(document.getElementById("demo").textContent)</script>
+</pre>
+
+<h2>Router Usage</h2>
+<div>
+  The router is used in the onFetch function as follows:
+</div>
+<ol>
+  <li>The router will match the route to an endPoint `{func, names, params}`, or undefined.</li>
+  <li>For a route like GET/user/:user/role/:role matched against a path like /user/bob/role/boss,
+    the params object will be {2: "bob", user: "bob", 4: "boss", role: "boss"}.</li>
+</ol>
+<h3>Example code</h3>
+<pre>
+  <script>document.currentScript.replaceWith(document.getElementById("onFetch").textContent)</script>
+</pre>
+
+<h2>Router priority:</h2>
+<div>"/fixed/path" before "/:param/path" before "/fallback/*".</div>
+<ol>
+  <lh>Router priority:</lh>
+  <li>fixed endPoint "whatever/something"</li>
+  <li>param endPoint "whatever/:param"</li>
+  <li>fixed fallback "whatever/*"</li>
+  <li>param fallback ":param/*"</li>
+</ol>
+
+Example:
+<pre>
+{
+  "/admin": 1,
+  "/admin/*": 3,
+  "/admin/manifest.json": 1,
+  "/admin/files/*": 3,
+  "/admin/files/hello.txt": 1,
+  "/user/root": 1,
+  "/user/:user": 2,
+  "/user/:user/something": 1,
+  "/user/:user/else": 1,
+  "/user/:user/*": 4,
+  "/user/root/something": 1,
+}
+</pre>
+
+<ol>
+  <li>"/admin" vs "/admin/*":
+    We want the index.html of "example.com/admin" to be separate from
+    the function that parses paths like "example.com/admin/selection/this?or=that".
+  </li>
+  <li>"/admin/*" vs "/admin/manifest.json":
+    We want to be able to override the "/admin/" generic handler for specific paths.
+  </li>
+  <li>"/admin/*" vs "/admin/files/*" vs "/admin/files/hello.txt":
+    More precise routes override less precise routes.
+  </li>
+  <li>"/admin/user/root" vs "/admin/user/:user":
+    Static routes override param routes.
+  </li>
+  <li>"/admin/user/:user" vs "/admin/user/*":
+    /admin/user/bob => /admin/user/:user <br>
+    /admin/user/bob/something => /admin/user/*
+  </li>
+</ol>
+
+<script type="module">
+  import { makeRouter } from "../router.js";
+
+  const { Main, GoogleAuth, Public, a, b, authenticators, endPoints, router, onFetch } = window;
 
   const env = { googleToken: "valid-token", etag: '"version-1"', readable: ["allowed"] };
   const auth = { Authorization: "Bearer valid-token" };

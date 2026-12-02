@@ -1,3 +1,25 @@
+<script id="demo" type="module">
+  import { makeRouter } from "../router.js";
+
+  const Public = next => (...args) => next(...args);
+  const authenticators = [Public];
+
+  const one = p => "one" + (p ? JSON.stringify(p) : "");
+  const two = p => "two" + (p ? JSON.stringify(p) : "");
+  const three = p => "three" + (p ? JSON.stringify(p) : "");
+  const four = p => "four" + (p ? JSON.stringify(p) : "");
+  const endPoints = [one, two, three, four];
+
+  const routingTable = {
+    "GET/*": [Public, one],
+    "GET/admin/*": [Public, two],
+    "GET/data/aPath.json": [Public, three],
+    "GET/v/:sha/*": [Public, four],
+  };
+
+  window.router = makeRouter(routingTable, authenticators, endPoints);
+</script>
+
 <h2>Router</h2>
 <div>
   Pass the routing table, the set of authenticator wrappers, and the set of endpoint functions to <code>makeRouter</code>.
@@ -15,44 +37,7 @@
 </ol>
 <h3>Example code</h3>
 <pre>
-import { makeRouter } from "../router.js";
-
-const Public = next => (...args) => next(...args);
-const authenticators = [Public, GoogleAuth];
-const endPoints =[
-  fetchAsset, checkLogin, listAllUploadedImages, uploadImage, makeFilesJson,
-  putToGithub, redirectToGoogle, logout, googleCallback, getFromGithub,
-];
-
-const routingTable = {
-  "GET/admin/*":
-    [Main, GoogleAuth, fetchAsset],
-  "GET/admin/checkLogin":
-    [Main, GoogleAuth, checkLogin],
-  "GET/admin/uploaded-images":
-    [Main, GoogleAuth, listAllUploadedImages],
-  "GET/admin/uploadImageURL":
-    [Main, GoogleAuth, uploadImage],
-  "GET/admin/files.json":
-    [Main, GoogleAuth, ShaETag, CacheOnSha, makeFilesJson],
-  "POST/admin/addFile":
-    [Main, GoogleAuth, putToGithub],
-
-  "GET/data/*":
-    [Main, SameSite, Public, fetchAsset],
-
-  "GET/auth/login":
-    [Main, Public, redirectToGoogle],
-  "GET/auth/logout":
-    [Main, Public, logout],
-  "GET/auth/callback":
-    [Main, Public, googleCallback],
-
-  "GET/v/:sha/*":
-    [Main, Public, CacheOnSha, getFromGithub],
-};
-
-const router = makeRouter(routingTable, authenticators, endPoints);
+  <script>document.currentScript.replaceWith(document.getElementById("demo").textContent)</script>
 </pre>
 
 <h2>Router Usage</h2>
@@ -124,29 +109,13 @@ Example:
 </ol>
 
 <script type="module">
-  import { makeRouter } from "../router.js";
-
   const OG = console.log;
   console.log = (...args) => { OG(...args); document.body.append(Object.assign(document.createElement("pre"), { textContent: args.join(" ") })) };
-
-  const Public = next => (...args) => next(...args);
-  const authenticators = [Public];
-
-  const one = p => "one" + (p ? JSON.stringify(p) : "");
-  const two = p => "two" + (p ? JSON.stringify(p) : "");
-  const three = p => "three" + (p ? JSON.stringify(p) : "");
-  const four = p => "four" + (p ? JSON.stringify(p) : "");
-  const endPoints = [one, two, three, four];
 
   const RouterTests = [
     {
       name: "test1",
-      routingTable: {
-        "GET/*": [Public, one],
-        "GET/admin/*": [Public, two],
-        "GET/data/aPath.json": [Public, three],
-        "GET/v/:sha/*": [Public, four],
-      },
+      router: window.router,
       routerToString:
         `GET/admin/*: Public_Two[]
 GET/data/aPath.json: Public_Three[]
@@ -162,8 +131,7 @@ GET/*: Public_One[]`,
       ]
     }
   ]
-  for (let { name, routingTable, routerToString, pairs } of RouterTests) {
-    const router = makeRouter(routingTable, authenticators, endPoints);
+  for (let { router, routerToString, pairs } of RouterTests) {
     console.log("SETUP", router.toString() === routerToString);
     for (let { pathname, res } of pairs) {
       const { func, params } = router.match("GET" + pathname);
