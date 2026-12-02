@@ -1,0 +1,139 @@
+<script id="sameSiteCache" type="module">
+  import { makeRouter } from "../router.js";
+
+  const MemoizeTtl = (fn, ttl = 300_000, maxEntries = 1000) => {
+    const cache = new Map();
+    return (...args) => {
+      const key = JSON.stringify(args);
+      let entry = cache.get(key);
+      if (entry && entry.expires > Date.now())
+        return entry.value;
+      if (entry)
+        cache.delete(key);
+
+      function store(value) {
+        if (!cache.has(key) && cache.size >= maxEntries)
+          cache.delete(cache.keys().next().value);
+        cache.set(key, { value, expires: Date.now() + ttl });
+        return value;
+      }
+
+      const res = fn(...args);
+      return res instanceof Promise
+        ? res.then(store)
+        : store(res);
+    };
+  };
+
+  async function DomainToProjectDb(domain) {
+    await new Promise(r => setTimeout(r, 1000));
+    return domain.replace(".", "-");
+  }
+  const DomainToProject = MemoizeTtl(DomainToProjectDb, 300_000, 1000);
+
+  const ProjectFromOrigin = next => (req, env, ctx) => {
+    const origin = new URL(req.headers.get("Origin"));
+    const host = origin.hostname;
+    const project = host.endsWith("-preview." + env.DOMAIN) ?
+      host.slice(0, -(env.DOMAIN.length + 9)) :
+      DomainToProject(host);
+    const proceed = project => {
+      if (!project || project.includes("."))
+        throw new Error(`Origin "${origin}" is not a valid project origin.`);
+      req.params.project = project;
+      return next(req, env, ctx);
+    };
+    return project instanceof Promise ? project.then(proceed) : proceed(project);
+  };
+
+  const CachedForever = next => async (req, env, ctx) => {
+    const { project } = req.params;
+    if (!project)
+      throw new Error(`CachedForever wrapper requires a project to be set.`);
+    const corsOrigin = req.headers.get("Origin");
+    if (!corsOrigin)
+      throw new Error(`CachedForever wrapper requires an Origin header to be set.`);
+    const res = await next(req, env, ctx);
+    res.headers.append("Vary", "Origin");
+    res.headers.set("Access-Control-Allow-Origin", corsOrigin);
+    if (res.status === 200) {
+      res.headers.set("Cache-Control", "public, max-age=31536000, immutable");
+      res.headers.set("Cache-Tag", `project:${project}`);
+    }
+    return res;
+  };
+
+  const purgeCache = async (req, env, ctx) => {
+    const tags = [`project:${req.params.project}`];
+    const first = await ctx.cache.purge({ tags });
+    await scheduler.wait(360_000);
+    const second = await ctx.cache.purge({ tags });
+    return new Response("ok", { status: 200 });
+  };
+
+  const Public = next => next;
+  const AUTHS = [Public];
+
+  const hello = () => new Response("Hello Cloudflare!");
+  const router = makeRouter({
+    "GET/hello": [Public, ProjectFromOrigin, CachedForever, hello],
+    "PUT/purge/:project": [Public, purgeCache],
+  }, AUTHS);
+
+  export default window.worker = {   //drop "window.worker =", it is just for browser testing
+    async fetch(req, env, ctx) {
+      Object.defineProperty(req, "url", { value: new URL(req.url) }); //we do this always..
+      const endPoint = router.match(req.method + req.url.pathname);
+      if (!endPoint)
+        return new Response("Not found", { status: 404 });
+      req.params = endPoint.params;
+      try {
+        return await endPoint.func(req, env, ctx);
+      } catch (e) {
+        console.error(e); //this is the only place we catch errors, so we can log them.
+        return new Response("Error", { status: 500 }); //always return a generic error to the client, never the actual error. simpler. safer.
+      }
+    }
+  }
+</script>
+
+<h2>Cloudflare Router Cache Example</h2>
+<p>
+  This page shows a Worker using <code>makeRouter</code> with memoized origin-to-project resolution,
+  immutable caching with <code>Cache-Tag</code>, and tag-based cache purging.
+  The worker is exported as <code>fetch(req, env, ctx)</code> and can be tested in the browser.
+</p>
+<pre>
+  <script>document.currentScript.replaceWith(document.getElementById("sameSiteCache").textContent)</script>
+</pre>
+
+<script type="module">
+
+  // Browser Request strips forbidden Origin headers; attach Headers directly for testing.
+  const makeReq = (path, { method = "GET", headers } = {}) => Object.defineProperty(
+    new Request("https://hello.workers.dev" + path, { method }),
+    "headers",
+    { value: new Headers(headers) },
+  );
+
+  globalThis.scheduler ??= {};
+  globalThis.scheduler.wait = async () => { };
+
+  const env = { DOMAIN: "workers.dev" };
+  const ctx = { waitUntil() { }, cache: { async purge() { } } };
+  const tests = [
+    [makeReq("/hello", { headers: { Origin: "https://demo-preview.workers.dev" } }), 200, "Hello Cloudflare!", "project:demo"],
+    [makeReq("/hello", { headers: { Origin: "https://myapp.com" } }), 200, "Hello Cloudflare!", "project:myapp-com"],
+    [makeReq("/purge/demo", { method: "PUT" }), 200, "ok", null],
+    [makeReq("/missing"), 404, "Not found", null],
+  ];
+
+  for (const [req, expectedStatus, expectedBody, expectedTag] of tests) {
+    const res = await window.worker.fetch(req, env, ctx);
+    const body = await res.text();
+    const tag = res.headers.get("Cache-Tag");
+    const ok = res.status === expectedStatus && body === expectedBody && tag === expectedTag;
+    console.log(`${ok ? "PASS" : "FAIL"} ${req.method} ${req.url.pathname} -> ${res.status} ${body}${tag ? ` (${tag})` : ""}`);
+    if (!ok) console.error(`Expected ${expectedStatus} ${JSON.stringify(expectedBody)} tag=${expectedTag}, got ${res.status} ${JSON.stringify(body)} tag=${tag}`);
+  }
+</script>
