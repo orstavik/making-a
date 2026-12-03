@@ -59,15 +59,14 @@
   const Public = next => next;
   const hello = () => new Response("Hello Cloudflare!");
   const poisonEnv = new Proxy({}, { get() { throw new Error("Endpoints must read resources from state, not env."); } });
-  const cfEndPointGate = fn => Object.defineProperty(
-    arg => fn({ ...arg, env: poisonEnv, state: Object.freeze(arg.state) }), "name", { value: fn.name }
-  );
+  const cfEndPointGate = fn => arg => fn({ ...arg, env: poisonEnv, state: Object.freeze(arg.state) });
 
   const routingTable = {
     "GET/hello":          [Public, ProjectFromOrigin, CachedForever, hello],
     "PUT/purge/:project": [Public, purgeCache],
   };
-  for (const row of Object.values(routingTable)) row[row.length - 1] = cfEndPointGate(row.at(-1));
+  for (const row of Object.values(routingTable))
+    row.splice(-1, 0, cfEndPointGate);
   const router = makeRouter(routingTable, [Public]);
 
   export default window.worker = { // drop "window.worker =", it is just for browser testing
