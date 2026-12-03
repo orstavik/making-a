@@ -10,7 +10,7 @@ function matchPath(tree, segs, i) {
 }
 
 function makeParams(names, segs) {
-  const params = {};
+  const params = Object.create(null);
   for (let i = 0; i < names.length; i++)
     if (names[i])
       params[i] = params[names[i]] = segs[i];
@@ -18,25 +18,25 @@ function makeParams(names, segs) {
 }
 
 class Router {
-  #flat = {};
-  #tree = {};
-  #flatTree = {};
+  #flat = Object.create(null);
+  #tree = Object.create(null);
+  #flatTree = Object.create(null);
 
-  constructor(routingTable) {
+  constructor(routingTable, roles) {
     for (let [pathRaw, row] of Object.entries(routingTable)) {
-      const func = Router.reduceFunc(row.filter(Boolean));
+      const func = Router.reduceFunc(row, roles);
       if (pathRaw.match(/^\/|\/$|\/\:\/|\*(?!$)/gi))
         throw new Error(`Path cannot start or end with "/", or contain "/:/" or "*": ${pathRaw}`);
       const segsRaw = pathRaw.split("/");
       const segs = segsRaw.map(s => s[0] === ":" ? ":param" : s);
       const path = segs.join("/");
       if (pathRaw === path && !path.endsWith("*")) {
-        this.#flat[path] = { func, names: [], params: {} };
+        this.#flat[path] = { func, names: [] };
         continue;
       }
       const names = segsRaw.map(s => s[0] === ":" ? s.slice(1) : null);
       while (names.length && names.at(-1) == null) names.pop();
-      const treeNode = segs.reduce((tree, seg) => tree[seg] ??= {}, this.#tree);
+      const treeNode = segs.reduce((tree, seg) => tree[seg] ??= Object.create(null), this.#tree);
       if (ENDPOINT in treeNode)
         throw new Error(`Router duality: ${pathRaw} vs ${treeNode[ENDPOINT].pathRaw}`);
       this.#flatTree[path] = treeNode[ENDPOINT] = { func, names, path, pathRaw };
@@ -49,14 +49,14 @@ class Router {
    */
   match(path) {
     if (path in this.#flat)
-      return this.#flat[path];
+      return { func: this.#flat[path].func, params: Object.create(null) };
     if (path.startsWith("/")) throw new Error(`Path cannot start with "/": ${path}`);
     if (path.endsWith("*")) throw new Error(`Path cannot end with "*": ${path}`);
     if (path.includes(":")) throw new Error(`Path cannot contain ":": ${path}`);
     const segs = path.split("/");
     const ep = matchPath(this.#tree, segs, 0);
-    if (ep) ep.params = makeParams(ep.names, segs);
-    return ep;
+    if (ep)
+      return { func: ep.func, params: makeParams(ep.names, segs) };
   }
 
   /**
@@ -70,39 +70,71 @@ class Router {
       .join("\n");
   }
 
-  static reduceFunc(funcs) {
-    if (!Array.isArray(funcs) || !funcs.every(f => f instanceof Function))
-      throw new Error("reduceFunc expected an array of functions.");
-    const name = funcs.map(n => n.name ? n.name[0].toUpperCase() + n.name.slice(1) : "").join("_");
-    const func = funcs.reduceRight((inner, wrapper) => wrapper(inner));
-    Object.defineProperty(func, "name", { value: name });
-    return func;
+  static PoisonEnv = new Proxy({}, { get: () => { throw new Error("Endpoint functions should never access env directly. All available env.resources should be set up under the state parameter."); } });
+  static reduceFunc(funcs, roles) {
+    const ROUTER_TYPES = {
+      PreAuth: "+",
+      Auth: "#",
+      PostAuth: "-",
+      EndPoint: "=",
+    };
+
+    const endPointOg = funcs.at(-1);
+    function endPoint(arg) {
+      Object.freeze(arg.state);
+      arg.env = Router.PoisonEnv;
+      return endPointOg(arg);
+    }
+    Object.defineProperty(endPoint, "name", { value: ROUTER_TYPES.EndPoint + endPointOg.name });
+
+    return funcs.slice(0, -1).reduceRight((inner, wrapper) => {
+      const wrapped = wrapper(inner);
+      if (typeof wrapped !== "function")
+        throw new Error(`Routing wrapper "${wrapper.name}" must return a function.`);
+      const name = ROUTER_TYPES[roles.get(wrapper)] + wrapper.name + inner.name;
+      return Object.defineProperty(wrapped, "name", { value: name });
+    }, endPoint);
   }
 }
 
-function checkRoutingTable(routingTable, auths) {
-  for (let [path, row] of Object.entries(routingTable)) {
+function checkRoutingTable(routingTableOg, AUTHS) {
+  const roles = new Map();
+  for (let fn of AUTHS)
+    roles.set(fn, "Auth");
+  const Public = AUTHS[0];
+  const routingTable = Object.fromEntries(Object.entries(routingTableOg).map(([path, row]) => {
     if (!Array.isArray(row))
-      throw new Error(`Routing table "${path}" must point to an array of functions.`);
+      throw new Error(`Routing table "${path}" must be an array.`);
     row = row.filter(Boolean);
-    if (row.some(fn => !(fn instanceof Function)))
-      throw new Error(`Routing table "${path}" must point to an array of functions.`);
-    const authWrappers = row.slice(0, -1).filter(fn => auths.includes(fn));
-    if (!authWrappers.length)
-      throw new Error(`Routing table "${path}" array must include one auth wrapper.`);
-    if (authWrappers.length > 1)
-      throw new Error(`Routing table "${path}" array includes two auth wrappers: ${authWrappers.map(fn => fn.name).join(", ")}.`);
-  }
-  const endPoints = Object.values(routingTable).map(row => row.filter(Boolean).at(-1));
-  for (let [path, row] of Object.entries(routingTable)) {
-    row = row.filter(Boolean);
-    const endPointI = row.findIndex(fn => endPoints.includes(fn));
-    if(endPointI < (row.length - 1))
-      throw new Error(`Routing table "${path}" uses endPoint as routing wrapper "${row[endPointI].name}".`);
-  }
+    const error = row.findIndex(fn => typeof fn !== "function" || !fn.name);
+    if (error !== -1)
+      throw new Error(`Routing table must contain only named functions : "${path}" index ${error}.`);
+
+    const firstAuth = row.findIndex(fn => AUTHS.includes(fn));
+    if (firstAuth === -1)
+      throw new Error(`Routing table "${path}". Missing authWrapper.`);
+    const lastAuth = row.findLastIndex(fn => AUTHS.includes(fn));
+    const end = row.length - 1;
+    if (lastAuth === end)
+      throw new Error(`Routing table "${path}". Missing endPoint.`);
+    const publicAuth = row.indexOf(Public);
+    if (publicAuth !== -1 && firstAuth !== lastAuth)
+      throw new Error(`Routing table "${path}" [${publicAuth}]. Public auth ("${Public.name}") is mixed with other auth wrappers.`);
+    for (let i = 0; i < row.length; i++) {
+      const type = i < firstAuth ? "PreAuth" : i <= lastAuth ? "Auth" : i < end ? "PostAuth" : "EndPoint";
+      const role = roles.get(row[i]);
+      if (role && role !== type)
+        throw new Error(`Routing table "${path}" [${i}]. "${row[i].name}" is positioned as ${type}, but already used as ${role}.`);
+      if (type === "Auth" && role !== "Auth")
+        throw new Error(`Routing table "${path}" [${i}]. "${row[i].name}" is not explicitly registered as an AUTHS wrapper.`);
+      roles.set(row[i], type);
+    }
+    return [path, row];
+  }))
+  return { roles, routingTable };
 }
 
-export function makeRouter(routingTable, auths) {
-  checkRoutingTable(routingTable, auths);
-  return new Router(routingTable);
+export function makeRouter(routingTableOg, auths) {
+  const { roles, routingTable } = checkRoutingTable(routingTableOg, auths);
+  return new Router(routingTable, roles);
 }
