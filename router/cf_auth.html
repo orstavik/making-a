@@ -17,16 +17,15 @@
   const secret = ({ state }) => new Response(`Top secret for ${state.userId}`);
 
   const poisonEnv = new Proxy({}, { get() { throw new Error("Endpoints must read resources from state, not env."); } });
-  const cfEndPointGate = fn => Object.defineProperty(
-    arg => fn({ ...arg, env: poisonEnv, state: Object.freeze(arg.state) }), "name", { value: fn.name }
-  );
+  const cfEndPointGate = fn => arg => fn({ ...arg, env: poisonEnv, state: Object.freeze(arg.state) });
 
   const routingTable = {
-    "GET/hello":       [Public, hello],
+    "GET/hello": [Public, hello],
     "GET/hello/:name": [Public, LoadGreeting, greet],
-    "GET/secret":      [Auth, secret],
+    "GET/secret": [Auth, secret],
   };
-  for (const row of Object.values(routingTable)) row[row.length - 1] = cfEndPointGate(row.at(-1));
+  for (const row of Object.values(routingTable))
+    row.splice(-1, 0, cfEndPointGate);
   const router = makeRouter(routingTable, [Public, Auth]);
 
   export default window.worker = { // drop "window.worker =", it is just for browser testing
@@ -41,7 +40,8 @@
 </script>
 
 <h2>Cloudflare Router Example</h2>
-<p>Minimal Worker using <code>makeRouter</code>, <code>state</code> setup decorators, and <code>cfEndPointGate</code>.</p>
+<p>Minimal Worker using <code>makeRouter</code>, <code>state</code> setup decorators, and <code>cfEndPointGate</code>.
+</p>
 <pre>
   <script>document.currentScript.replaceWith(document.getElementById("worker").textContent)</script>
 </pre>
@@ -50,7 +50,7 @@
   // Browser Request strips forbidden Cookie/Origin headers; attach Headers directly for testing.
   const makeReq = (path, headers) => Object.defineProperty(new Request("https://hello.workers.dev" + path), "headers", { value: new Headers(headers) });
   const env = { GREETING: "Hello" };
-  const ctx = { waitUntil() {} };
+  const ctx = { waitUntil() { } };
 
   for (const [req, status, expected] of [
     [makeReq("/hello"), 200, "Hello Cloudflare!"],

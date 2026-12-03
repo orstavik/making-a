@@ -4,10 +4,10 @@
   const Public = next => next;
   const AUTHS = [Public];
 
-  const one = p => "one" + JSON.stringify(p);
-  const two = p => "two" + JSON.stringify(p);
-  const three = p => "three" + JSON.stringify(p);
-  const four = p => "four" + JSON.stringify(p);
+  const one = req => new Response("one" + JSON.stringify(req.params));
+  const two = req => new Response("two" + JSON.stringify(req.params));
+  const three = req => new Response("three" + JSON.stringify(req.params));
+  const four = req => new Response("four" + JSON.stringify(req.params));
 
   window.router = makeRouter({
     "GET/*": [Public, one],
@@ -15,6 +15,34 @@
     "GET/data/aPath.json": [Public, three],
     "GET/v/:sha/*": [Public, four],
   }, AUTHS);
+</script>
+
+<script id="usage" type="module">
+  window.onFetch = async function onFetch(req, env, ctx) {
+    const endPoint = window.router.match(req.method + new URL(req.url).pathname);
+    if (!endPoint) return new Response("Not found", { status: 404 });
+    req.params = endPoint.params;
+    return endPoint.func(req, env, ctx);
+  };
+</script>
+
+<script id="priority" type="module">
+  import { makeRouter } from "../router.js";
+
+  const Public = next => next;
+  const fixed = () => "1:fixed", param = () => "2:param", fixedWild = () => "3:fixed/*", paramWild = () => "4:param/*";
+
+  window.priorityRouter = makeRouter({
+    "GET/admin":               [Public, fixed],     // exact index vs "GET/admin/*"
+    "GET/admin/manifest.json": [Public, fixed],     // exact route overrides "GET/admin/*"
+    "GET/admin/files/hi.txt":  [Public, fixed],
+    "GET/admin/files/*":       [Public, fixedWild], // deeper fallback overrides "GET/admin/*"
+    "GET/admin/*":             [Public, fixedWild],
+    "GET/user/root":           [Public, fixed],     // static overrides ":user"
+    "GET/user/:user/profile":  [Public, fixed],
+    "GET/user/:user":          [Public, param],     // "/user/bob" -> ":user"
+    "GET/user/:user/*":        [Public, paramWild], // "/user/bob/x" -> ":user/*"
+  }, [Public]);
 </script>
 
 <h2>Router</h2>
@@ -26,7 +54,6 @@
   <li><code>Public</code> explicitly marks anonymous routes and cannot be mixed with other <code>AUTHS</code> wrappers. Non-<code>Public</code> <code>AUTHS</code> wrappers may be chained contiguously.</li>
   <li>Prefix routes with the HTTP method (<code>GET/...</code>, <code>POST/...</code>).</li>
 </ol>
-<h3>Example code</h3>
 <pre>
   <script>document.currentScript.replaceWith(document.getElementById("demo").textContent)</script>
 </pre>
@@ -37,35 +64,16 @@
   <li>Matching <code>GET/user/:user/role/:role</code> against <code>GET/user/bob/role/boss</code> produces <code>params</code> <code>{ 2: "bob", user: "bob", 4: "boss", role: "boss" }</code>.</li>
 </ol>
 <pre>
-async function onFetch(req, env, ctx) {
-  const endPoint = router.match(req.method + new URL(req.url).pathname);
-  if (!endPoint) return new Response("Not found", { status: 404 });
-  req.params = endPoint.params;
-  return endPoint.func(req, env, ctx);
-}
+  <script>document.currentScript.replaceWith(document.getElementById("usage").textContent)</script>
 </pre>
 
 <h2>Router priority</h2>
 <div><code>fixed/path</code> &gt; <code>:param/path</code> &gt; <code>fixed/*</code> &gt; <code>:param/*</code></div>
 <pre>
-{
-  "/admin": 1,               // exact index route vs "/admin/*" subtree
-  "/admin/manifest.json": 1, // exact route overrides "/admin/*"
-  "/admin/files/hello.txt": 1,
-  "/admin/files/*": 3,       // deeper fallback overrides "/admin/*"
-  "/admin/*": 3,
-  "/user/root": 1,           // static overrides ":user"
-  "/user/root/something": 1,
-  "/user/:user/something": 1,
-  "/user/:user": 2,          // "/user/bob" -> ":user", "/user/bob/x" -> ":user/*"
-  "/user/:user/*": 4,
-}
+  <script>document.currentScript.replaceWith(document.getElementById("priority").textContent)</script>
 </pre>
 
 <script type="module">
-  const OG = console.log;
-  console.log = (...a) => (OG(...a), document.body.append(Object.assign(document.createElement("pre"), { textContent: a.join(" ") })));
-
   const expected = `GET/admin/*: #Public=two[]
 GET/data/aPath.json: #Public=three[]
 GET/v/:param/*: #Public=four[,,sha]
@@ -79,8 +87,24 @@ GET/*: #Public=one[]`;
     ["/admin/", "two{}"],
     ["/data/aPath.json", "three{}"],
   ]) {
-    const { func, params } = window.router.match("GET" + pathname);
-    const out = func(params);
-    console.log(func.name, out === res ? true : JSON.stringify({ params, out, res }));
+    const out = await (await window.onFetch(new Request("https://example.com" + pathname))).text();
+    console.log(out === res ? "PASS" : "FAIL", pathname, "->", out);
+    if (out !== res) console.error(`Expected ${res}, got ${out}`);
+  }
+
+  for (const [pathname, res] of [
+    ["/admin", "1:fixed"],
+    ["/admin/other", "3:fixed/*"],
+    ["/admin/manifest.json", "1:fixed"],
+    ["/admin/files/other", "3:fixed/*"],
+    ["/admin/files/hi.txt", "1:fixed"],
+    ["/user/root", "1:fixed"],
+    ["/user/bob", "2:param"],
+    ["/user/bob/profile", "1:fixed"],
+    ["/user/bob/other", "4:param/*"],
+  ]) {
+    const out = window.priorityRouter.match("GET" + pathname).func();
+    console.log(out === res ? "PASS" : "FAIL", "priority", pathname, "->", out);
+    if (out !== res) console.error(`Expected ${res}, got ${out}`);
   }
 </script>
