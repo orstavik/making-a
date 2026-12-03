@@ -4,24 +4,42 @@
   const getCookie = (req, name) => req.headers.get("Cookie")?.split(";")
     .map(c => c.trim().split("=")).findLast(([k]) => k === name)?.[1];
 
-  const Auth = next => async (req, env, ctx) => {
-    const token = getCookie(req, "__Session__");
+  const Auth = next => async arg => {
+    const token = getCookie(arg.req, "__Session__");
     if (token !== "secret") return new Response("Unauthorized", { status: 401 });
-    return next(req, env, ctx);
+    return next(arg);
   };
-  const Public = next => (req, env, ctx) => next(req, env, ctx);
+  const Public = next => next;
+  const LoadGreeting = next => arg => {
+    arg.state.greeting = arg.env.GREETING;
+    return next(arg);
+  };
 
   const AUTHS = [Public, Auth];
 
   const hello = () => new Response("Hello Cloudflare!");
-  const greet = (req, env) => new Response(`${env.GREETING}, ${req.params.name}!`);
-  const secret = req => new Response(`Top secret for ${req.userId}`);
+  const greet = ({ state }) => new Response(`${state.greeting}, ${state.name}!`);
+  const secret = ({ req }) => new Response(`Top secret for ${req.userId}`);
 
-  const router = makeRouter({
+  const poisonEnv = new Proxy({}, {
+    get() {
+      throw new Error("Endpoint functions should never access env directly. All available env.resources should be set up under the state parameter.");
+    }
+  });
+  const cfEndPointGate = fn => {
+    const gated = arg => fn({ ...arg, env: poisonEnv, state: Object.freeze(arg.state) });
+    return Object.defineProperty(gated, "name", { value: fn.name });
+  };
+
+  const routingTable = {
     "GET/hello": [Public, hello],
-    "GET/hello/:name": [Public, greet],
+    "GET/hello/:name": [Public, LoadGreeting, greet],
     "GET/secret": [Auth, secret],
-  }, AUTHS);
+  };
+
+  for (const row of Object.values(routingTable))
+    row[row.length - 1] = cfEndPointGate(row[row.length - 1]);
+  const router = makeRouter(routingTable, AUTHS);
 
   export default window.worker = {   //drop "window.worker =", it is just for browser testing
     async fetch(req, env, ctx) {
@@ -29,9 +47,8 @@
       const endPoint = router.match(req.method + req.url.pathname);
       if (!endPoint)
         return new Response("Not found", { status: 404 });
-      req.params = endPoint.params;
       try {
-        return await endPoint.func(req, env, ctx);
+        return await endPoint.func({ req, env, ctx, state: endPoint.params });
       } catch (e) {
         console.error(e); //this is the only place we catch errors, so we can log them.
         return new Response("Error", { status: 500 }); //always return a generic error to the client, never the actual error. simpler. safer.
@@ -62,6 +79,7 @@
   const ctx = { waitUntil() { } };
   const tests = [
     [makeReq("/hello", { Origin: "https://hello.workers.dev" }), 200, "Hello Cloudflare!"],
+    [makeReq("/hello/Ada"), 200, "Hello, Ada!"],
     [makeReq("/secret", { Origin: "https://trusted.example.invalid", Cookie: "__Session__=secret" }), 200, "Top secret for undefined"],
   ];
 

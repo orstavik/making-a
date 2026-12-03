@@ -1,4 +1,6 @@
 const ENDPOINT = Symbol("endpoint");
+const ROLES = { PreAuth: "+", Auth: "#", PostAuth: "-", EndPoint: "=" };
+const ROLE_NAMES = Object.fromEntries(Object.entries(ROLES).map(([name, symbol]) => [symbol, name]));
 
 function matchPath(tree, segs, i) {
   if (i === segs.length)
@@ -70,28 +72,14 @@ class Router {
       .join("\n");
   }
 
-  static PoisonEnv = new Proxy({}, { get: () => { throw new Error("Endpoint functions should never access env directly. All available env.resources should be set up under the state parameter."); } });
   static reduceFunc(funcs, roles) {
-    const ROUTER_TYPES = {
-      PreAuth: "+",
-      Auth: "#",
-      PostAuth: "-",
-      EndPoint: "=",
-    };
-
-    const endPointOg = funcs.at(-1);
-    function endPoint(arg) {
-      Object.freeze(arg.state);
-      arg.env = Router.PoisonEnv;
-      return endPointOg(arg);
-    }
-    Object.defineProperty(endPoint, "name", { value: ROUTER_TYPES.EndPoint + endPointOg.name });
-
-    return funcs.slice(0, -1).reduceRight((inner, wrapper) => {
-      const wrapped = wrapper(inner);
+    const endPoint = funcs.at(-1);
+    let name = ROLES.EndPoint + endPoint.name;
+    return funcs.slice(0, -1).reduceRight((inner, decorator) => {
+      const wrapped = decorator(inner);
       if (typeof wrapped !== "function")
-        throw new Error(`Routing wrapper "${wrapper.name}" must return a function.`);
-      const name = ROUTER_TYPES[roles.get(wrapper)] + wrapper.name + inner.name;
+        throw new Error(`Routing decorator "${decorator.name}" must return a function.`);
+      name = roles.get(decorator) + decorator.name + name;
       return Object.defineProperty(wrapped, "name", { value: name });
     }, endPoint);
   }
@@ -100,7 +88,7 @@ class Router {
 function checkRoutingTable(routingTableOg, AUTHS) {
   const roles = new Map();
   for (let fn of AUTHS)
-    roles.set(fn, "Auth");
+    roles.set(fn, ROLES.Auth);
   const Public = AUTHS[0];
   const routingTable = Object.fromEntries(Object.entries(routingTableOg).map(([path, row]) => {
     if (!Array.isArray(row))
@@ -121,11 +109,11 @@ function checkRoutingTable(routingTableOg, AUTHS) {
     if (publicAuth !== -1 && firstAuth !== lastAuth)
       throw new Error(`Routing table "${path}" [${publicAuth}]. Public auth ("${Public.name}") is mixed with other auth wrappers.`);
     for (let i = 0; i < row.length; i++) {
-      const type = i < firstAuth ? "PreAuth" : i <= lastAuth ? "Auth" : i < end ? "PostAuth" : "EndPoint";
+      const type = i < firstAuth ? ROLES.PreAuth : i <= lastAuth ? ROLES.Auth : i < end ? ROLES.PostAuth : ROLES.EndPoint;
       const role = roles.get(row[i]);
       if (role && role !== type)
-        throw new Error(`Routing table "${path}" [${i}]. "${row[i].name}" is positioned as ${type}, but already used as ${role}.`);
-      if (type === "Auth" && role !== "Auth")
+        throw new Error(`Routing table "${path}" [${i}]. "${row[i].name}" is positioned as ${ROLE_NAMES[type]}, but already used as ${ROLE_NAMES[role]}.`);
+      if (type === ROLES.Auth && role !== ROLES.Auth)
         throw new Error(`Routing table "${path}" [${i}]. "${row[i].name}" is not explicitly registered as an AUTHS wrapper.`);
       roles.set(row[i], type);
     }

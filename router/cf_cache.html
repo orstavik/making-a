@@ -31,7 +31,8 @@
   }
   const DomainToProject = MemoizeTtl(DomainToProjectDb, 300_000, 1000);
 
-  const ProjectFromOrigin = next => (req, env, ctx) => {
+  const ProjectFromOrigin = next => arg => {
+    const { req, env, state } = arg;
     const origin = new URL(req.headers.get("Origin"));
     const host = origin.hostname;
     const project = host.endsWith("-preview." + env.DOMAIN) ?
@@ -40,20 +41,21 @@
     const proceed = project => {
       if (!project || project.includes("."))
         throw new Error(`Origin "${origin}" is not a valid project origin.`);
-      req.params.project = project;
-      return next(req, env, ctx);
+      state.project = project;
+      return next(arg);
     };
     return project instanceof Promise ? project.then(proceed) : proceed(project);
   };
 
-  const CachedForever = next => async (req, env, ctx) => {
-    const { project } = req.params;
+  const CachedForever = next => async arg => {
+    const { req, state } = arg;
+    const { project } = state;
     if (!project)
       throw new Error(`CachedForever wrapper requires a project to be set.`);
     const corsOrigin = req.headers.get("Origin");
     if (!corsOrigin)
       throw new Error(`CachedForever wrapper requires an Origin header to be set.`);
-    const res = await next(req, env, ctx);
+    const res = await next(arg);
     res.headers.append("Vary", "Origin");
     res.headers.set("Access-Control-Allow-Origin", corsOrigin);
     if (res.status === 200) {
@@ -63,8 +65,8 @@
     return res;
   };
 
-  const purgeCache = async (req, env, ctx) => {
-    const tags = [`project:${req.params.project}`];
+  const purgeCache = async ({ ctx, state }) => {
+    const tags = [`project:${state.project}`];
     const first = await ctx.cache.purge({ tags });
     await scheduler.wait(360_000);
     const second = await ctx.cache.purge({ tags });
@@ -75,10 +77,25 @@
   const AUTHS = [Public];
 
   const hello = () => new Response("Hello Cloudflare!");
-  const router = makeRouter({
+  const routingTable = {
     "GET/hello": [Public, ProjectFromOrigin, CachedForever, hello],
     "PUT/purge/:project": [Public, purgeCache],
-  }, AUTHS);
+  };
+
+  const poisonEnv = new Proxy({}, {
+    get() {
+      throw new Error("Endpoint functions should never access env directly. All available env.resources should be set up under the state parameter.");
+    }
+  });
+  const cfEndPointGate = fn => {
+    const gated = arg => fn({ ...arg, env: poisonEnv, state: Object.freeze(arg.state) });
+    return Object.defineProperty(gated, "name", { value: fn.name });
+  };
+  for (const row of Object.values(routingTable)) {
+    const last = row.length - 1;
+    row[last] = cfEndPointGate(row[last]);
+  }
+  const router = makeRouter(routingTable, AUTHS);
 
   export default window.worker = {   //drop "window.worker =", it is just for browser testing
     async fetch(req, env, ctx) {
@@ -86,9 +103,8 @@
       const endPoint = router.match(req.method + req.url.pathname);
       if (!endPoint)
         return new Response("Not found", { status: 404 });
-      req.params = endPoint.params;
       try {
-        return await endPoint.func(req, env, ctx);
+        return await endPoint.func({ req, env, ctx, state: endPoint.params });
       } catch (e) {
         console.error(e); //this is the only place we catch errors, so we can log them.
         return new Response("Error", { status: 500 }); //always return a generic error to the client, never the actual error. simpler. safer.
