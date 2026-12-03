@@ -4,90 +4,65 @@
   const getCookie = (req, name) => req.headers.get("Cookie")?.split(";")
     .map(c => c.trim().split("=")).findLast(([k]) => k === name)?.[1];
 
-  const Auth = next => async arg => {
-    const token = getCookie(arg.req, "__Session__");
-    if (token !== "secret") return new Response("Unauthorized", { status: 401 });
-    return next(arg);
-  };
   const Public = next => next;
-  const LoadGreeting = next => arg => {
-    arg.state.greeting = arg.env.GREETING;
+  const Auth = next => async arg => {
+    if (getCookie(arg.req, "__Session__") !== "secret") return new Response("Unauthorized", { status: 401 });
+    arg.state.userId = "Ada";
     return next(arg);
   };
-
-  const AUTHS = [Public, Auth];
+  const LoadGreeting = next => arg => (arg.state.greeting = arg.env.GREETING, next(arg));
 
   const hello = () => new Response("Hello Cloudflare!");
   const greet = ({ state }) => new Response(`${state.greeting}, ${state.name}!`);
-  const secret = ({ req }) => new Response(`Top secret for ${req.userId}`);
+  const secret = ({ state }) => new Response(`Top secret for ${state.userId}`);
 
-  const poisonEnv = new Proxy({}, {
-    get() {
-      throw new Error("Endpoint functions should never access env directly. All available env.resources should be set up under the state parameter.");
-    }
-  });
-  const cfEndPointGate = fn => {
-    const gated = arg => fn({ ...arg, env: poisonEnv, state: Object.freeze(arg.state) });
-    return Object.defineProperty(gated, "name", { value: fn.name });
-  };
+  const poisonEnv = new Proxy({}, { get() { throw new Error("Endpoints must read resources from state, not env."); } });
+  const cfEndPointGate = fn => Object.defineProperty(
+    arg => fn({ ...arg, env: poisonEnv, state: Object.freeze(arg.state) }), "name", { value: fn.name }
+  );
 
   const routingTable = {
-    "GET/hello": [Public, hello],
+    "GET/hello":       [Public, hello],
     "GET/hello/:name": [Public, LoadGreeting, greet],
-    "GET/secret": [Auth, secret],
+    "GET/secret":      [Auth, secret],
   };
+  for (const row of Object.values(routingTable)) row[row.length - 1] = cfEndPointGate(row.at(-1));
+  const router = makeRouter(routingTable, [Public, Auth]);
 
-  for (const row of Object.values(routingTable))
-    row[row.length - 1] = cfEndPointGate(row[row.length - 1]);
-  const router = makeRouter(routingTable, AUTHS);
-
-  export default window.worker = {   //drop "window.worker =", it is just for browser testing
+  export default window.worker = { // drop "window.worker =", it is just for browser testing
     async fetch(req, env, ctx) {
-      Object.defineProperty(req, "url", { value: new URL(req.url) }); //we do this always..
+      Object.defineProperty(req, "url", { value: new URL(req.url) });
       const endPoint = router.match(req.method + req.url.pathname);
-      if (!endPoint)
-        return new Response("Not found", { status: 404 });
-      try {
-        return await endPoint.func({ req, env, ctx, state: endPoint.params });
-      } catch (e) {
-        console.error(e); //this is the only place we catch errors, so we can log them.
-        return new Response("Error", { status: 500 }); //always return a generic error to the client, never the actual error. simpler. safer.
-      }
+      if (!endPoint) return new Response("Not found", { status: 404 });
+      try { return await endPoint.func({ req, env, ctx, state: endPoint.params }); }
+      catch (e) { console.error(e); return new Response("Error", { status: 500 }); }
     }
-  }
+  };
 </script>
 
 <h2>Cloudflare Router Example</h2>
-<p>
-  This page shows a minimal Worker using <code>makeRouter</code> with one public route and one authenticated route.
-  The worker is exported as <code>fetch(req, env, ctx)</code> and can be tested in the browser.
-</p>
+<p>Minimal Worker using <code>makeRouter</code>, <code>state</code> setup decorators, and <code>cfEndPointGate</code>.</p>
 <pre>
   <script>document.currentScript.replaceWith(document.getElementById("worker").textContent)</script>
 </pre>
 
 <script type="module">
-
-  // Browser Request strips forbidden Cookie headers; attach Headers directly for testing.
-  const makeReq = (path, headers) => Object.defineProperty(
-    new Request("https://hello.workers.dev" + path),
-    "headers",
-    { value: new Headers(headers) },
-  );
-
+  // Browser Request strips forbidden Cookie/Origin headers; attach Headers directly for testing.
+  const makeReq = (path, headers) => Object.defineProperty(new Request("https://hello.workers.dev" + path), "headers", { value: new Headers(headers) });
   const env = { GREETING: "Hello" };
-  const ctx = { waitUntil() { } };
-  const tests = [
-    [makeReq("/hello", { Origin: "https://hello.workers.dev" }), 200, "Hello Cloudflare!"],
-    [makeReq("/hello/Ada"), 200, "Hello, Ada!"],
-    [makeReq("/secret", { Origin: "https://trusted.example.invalid", Cookie: "__Session__=secret" }), 200, "Top secret for undefined"],
-  ];
+  const ctx = { waitUntil() {} };
 
-  for (const [req, expectedStatus, expectedBody] of tests) {
+  for (const [req, status, expected] of [
+    [makeReq("/hello"), 200, "Hello Cloudflare!"],
+    [makeReq("/hello/Ada"), 200, "Hello, Ada!"],
+    [makeReq("/secret"), 401, "Unauthorized"],
+    [makeReq("/secret", { Cookie: "__Session__=secret" }), 200, "Top secret for Ada"],
+    [makeReq("/missing"), 404, "Not found"],
+  ]) {
     const res = await window.worker.fetch(req, env, ctx);
     const body = await res.text();
-    const ok = res.status === expectedStatus && body === expectedBody;
-    console.log(`${ok ? "PASS" : "FAIL"} ${req.method} ${new URL(req.url).pathname} -> ${res.status} ${body}`);
-    if (!ok) console.error(`Expected ${expectedStatus} ${JSON.stringify(expectedBody)}, got ${res.status} ${JSON.stringify(body)}`);
+    const ok = res.status === status && body === expected;
+    console.log(`${ok ? "PASS" : "FAIL"} ${req.method} ${req.url.pathname} -> ${res.status} ${body}`);
+    if (!ok) console.error(`Expected ${status} ${JSON.stringify(expected)}, got ${res.status} ${JSON.stringify(body)}`);
   }
 </script>

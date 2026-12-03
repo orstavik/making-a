@@ -1,253 +1,154 @@
 <script id="demo" type="module">
   import { makeRouter } from "../router.js";
 
-  // These checks stand in for application authentication, CSRF, caching, and access checks.
   const Main = next => async (req, env, ctx) => {
-    try {
-      return await next(req, env, ctx);
-    } catch (error) {
-      console.error(error);
-      return new Response("Internal error", { status: 500 });
-    }
+    try { return await next(req, env, ctx); }
+    catch (e) { console.error(e); return new Response("Internal error", { status: 500 }); }
   };
-  const GoogleAuth = next => (req, env, ctx) =>
-    req.headers.get("Authorization") === `Bearer ${env.googleToken}`
-      ? next(req, env, ctx)
-      : new Response("Unauthorized", { status: 401 });
   const SameSite = next => (req, env, ctx) =>
-    req.headers.get("Origin") === new URL(req.url).origin
-      ? next(req, env, ctx)
-      : new Response("Forbidden", { status: 403 });
+    req.headers.get("Origin") === new URL(req.url).origin ? next(req, env, ctx) : new Response("Forbidden", { status: 403 });
+  const Public = next => next;
+  const GoogleAuth = next => (req, env, ctx) =>
+    req.headers.get("Authorization") === `Bearer ${env.googleToken}` ? next(req, env, ctx) : new Response("Unauthorized", { status: 401 });
+  const TwoFactor = next => (req, env, ctx) =>
+    req.headers.get("X-2FA") === env.code ? next(req, env, ctx) : new Response("2FA required", { status: 401 });
   const ETag = next => async (req, env, ctx) => {
-    const response = await next(req, env, ctx);
-    if (response.status !== 200) return response;
-    const headers = new Headers(response.headers);
+    const res = await next(req, env, ctx);
+    if (res.status !== 200) return res;
+    const headers = new Headers(res.headers);
     headers.set("ETag", env.etag);
-    return req.headers.get("If-None-Match") === env.etag
-      ? new Response(null, { status: 304, headers })
-      : new Response(response.body, { status: response.status, headers });
+    return req.headers.get("If-None-Match") === env.etag ? new Response(null, { status: 304, headers }) : new Response(res.body, { status: res.status, headers });
   };
   const ReadAccess = next => (req, env, ctx) =>
-    env.readable.includes(req.params.sha ?? req.params.id)
-      ? next(req, env, ctx)
-      : new Response("Forbidden", { status: 403 });
+    env.readable.includes(req.params.sha ?? req.params.id) ? next(req, env, ctx) : new Response("Forbidden", { status: 403 });
 
-  const a = () => new Response("a");
-  const b = () => new Response("b");
-  const c = () => new Response("c");
-  const d = () => new Response("d");
-  const e = () => new Response("e");
-  const f = () => new Response("f");
+  const a = () => new Response("a"), b = () => new Response("b"), c = () => new Response("c");
+  const d = () => new Response("d"), e = () => new Response("e"), f = () => new Response("f");
 
-  const Public = next => (...args) => next(...args);
-  const authenticators = [Public, GoogleAuth];
-  const routingTable = {
+  const AUTHS = [Public, GoogleAuth, TwoFactor];
+  const router = makeRouter({
     "GET/*":                [Main, Public, a],
     "GET/admin/*":          [Main, GoogleAuth, b],
     "GET/admin/checkLogin": [Main, GoogleAuth, c],
     "GET/data/:file":       [Main, SameSite, Public, ETag, d],
     "GET/v/:sha/*":         [Main, Public, ETag, ReadAccess, e],
-    "POST/admin/:id":       [Main, GoogleAuth, SameSite, ReadAccess, f],
-  };
-  const router = makeRouter(routingTable, authenticators);
-  Object.assign(window, { Main, GoogleAuth, Public, a, b, authenticators, router });
+    "POST/admin/:id":       [Main, SameSite, GoogleAuth, ReadAccess, f],
+  }, AUTHS);
+
+  async function onFetch(req, env, ctx) {
+    const ep = router.match(req.method + new URL(req.url).pathname);
+    if (!ep) return new Response("Not found", { status: 404 });
+    req.params = ep.params;
+    return ep.func(req, env, ctx);
+  }
+  Object.assign(window, { Main, SameSite, Public, GoogleAuth, TwoFactor, ReadAccess, a, b, AUTHS, router, onFetch });
 </script>
 
-<script id="onFetch" type="module">
-  window.onFetch = async function onFetch(req, env, ctx) {
-    const endPoint = window.router.match(req.method + new URL(req.url).pathname);
-    if (!endPoint) return new Response("Not found", { status: 404 });
-    req.params = endPoint.params;
-    return endPoint.func(req, env, ctx);
-  };
-</script>
-
-<h2>Router</h2>
-<div>
-  Pass the routing table and the set of authenticator wrappers to <code>makeRouter</code>.
-</div>
-<ol>
-  <li>List the endPoint functions as [...wrapperFunction, endPointFunction],
-    with exactly one wrapper from the authenticators set on each row.</li>
-  <li>Falsy entries and array holes are removed before validation. Only the last
-    function can be an endpoint. Functions may be unnamed.</li>
-  <li>Public explicitly allows anonymous requests. Choose the wrapper order for each route.
-    An earlier wrapper can return before the authenticator runs.</li>
-  <li>The sequence of functions in the map is outermost wrapper to innermost endPointFunction.
-    This establishes a visual pattern in the definition map that is easy to read.</li>
-  <li>Add the HTTP method (GET, POST) as the first path/route segment.</li>
-</ol>
-<h3>Example code</h3>
+<h2>Router Test</h2>
 <pre>
   <script>document.currentScript.replaceWith(document.getElementById("demo").textContent)</script>
 </pre>
 
-<h2>Router Usage</h2>
-<div>
-  The router is used in the onFetch function as follows:
-</div>
-<ol>
-  <li>The router will match the route to an endPoint `{func, names, params}`, or undefined.</li>
-  <li>For a route like GET/user/:user/role/:role matched against a path like /user/bob/role/boss,
-    the params object will be {2: "bob", user: "bob", 4: "boss", role: "boss"}.</li>
-</ol>
-<h3>Example code</h3>
-<pre>
-  <script>document.currentScript.replaceWith(document.getElementById("onFetch").textContent)</script>
-</pre>
-
-<h2>Router priority:</h2>
-<div>"/fixed/path" before "/:param/path" before "/fallback/*".</div>
-<ol>
-  <lh>Router priority:</lh>
-  <li>fixed endPoint "whatever/something"</li>
-  <li>param endPoint "whatever/:param"</li>
-  <li>fixed fallback "whatever/*"</li>
-  <li>param fallback ":param/*"</li>
-</ol>
-
-Example:
-<pre>
-{
-  "/admin": 1,
-  "/admin/*": 3,
-  "/admin/manifest.json": 1,
-  "/admin/files/*": 3,
-  "/admin/files/hello.txt": 1,
-  "/user/root": 1,
-  "/user/:user": 2,
-  "/user/:user/something": 1,
-  "/user/:user/else": 1,
-  "/user/:user/*": 4,
-  "/user/root/something": 1,
-}
-</pre>
-
-<ol>
-  <li>"/admin" vs "/admin/*":
-    We want the index.html of "example.com/admin" to be separate from
-    the function that parses paths like "example.com/admin/selection/this?or=that".
-  </li>
-  <li>"/admin/*" vs "/admin/manifest.json":
-    We want to be able to override the "/admin/" generic handler for specific paths.
-  </li>
-  <li>"/admin/*" vs "/admin/files/*" vs "/admin/files/hello.txt":
-    More precise routes override less precise routes.
-  </li>
-  <li>"/admin/user/root" vs "/admin/user/:user":
-    Static routes override param routes.
-  </li>
-  <li>"/admin/user/:user" vs "/admin/user/*":
-    /admin/user/bob => /admin/user/:user <br>
-    /admin/user/bob/something => /admin/user/*
-  </li>
-</ol>
-
 <script type="module">
   import { makeRouter } from "../router.js";
 
-  const { Main, GoogleAuth, Public, a, b, authenticators, router, onFetch } = window;
+  const { Main, SameSite, Public, GoogleAuth, TwoFactor, ReadAccess, a, b, AUTHS, router, onFetch } = window;
+  const failures = [];
+  const check = (name, actual, expected) =>
+    actual === expected || failures.push(`${name}: expected ${JSON.stringify(expected)}, got ${JSON.stringify(actual)}`);
+  const checkThrows = (name, fn, expected) => {
+    let msg;
+    try { fn(); } catch (e) { msg = e.message; }
+    check(name, msg, expected);
+  };
 
-  const env = { googleToken: "valid-token", etag: '"version-1"', readable: ["allowed"] };
+  const Extra = next => next;
+  const BadDecorator = () => null;
+  for (const [name, table, expected] of [
+    ["non-array row", { "GET/x": a }, 'Routing table "GET/x" must be an array.'],
+    ["non-function in row", { "GET/x": [Public, 1, a] }, 'Routing table must contain only named functions : "GET/x" index 1.'],
+    ["unnamed function", { "GET/x": [Public, () => "x"] }, 'Routing table must contain only named functions : "GET/x" index 1.'],
+    ["missing auth", { "GET/x": [Main, a] }, 'Routing table "GET/x". Missing authWrapper.'],
+    ["unregistered same-name auth", { "GET/x": [function Public(n) { return n; }, a] }, 'Routing table "GET/x". Missing authWrapper.'],
+    ["auth in endpoint slot", { "GET/x": [Main, Public] }, 'Routing table "GET/x". Missing endPoint.'],
+    ["missing endpoint after filter", { "GET/x": [Public, , undefined] }, 'Routing table "GET/x". Missing endPoint.'],
+    ["public mixed with auth", { "GET/x": [Public, GoogleAuth, a] }, 'Routing table "GET/x" [0]. Public auth ("Public") is mixed with other auth wrappers.'],
+    ["duplicate public", { "GET/x": [Public, null, Public, a] }, 'Routing table "GET/x" [0]. Public auth ("Public") is mixed with other auth wrappers.'],
+    ["duplicate non-public auth", { "GET/x": [GoogleAuth, GoogleAuth, a] }, 'Routing table "GET/x" [1]. "GoogleAuth" is used multiple times.'],
+    ["duplicate decorator", { "GET/x": [Main, Main, Public, a] }, 'Routing table "GET/x" [1]. "Main" is used multiple times.'],
+    ["non-auth between auths", { "GET/x": [GoogleAuth, Extra, TwoFactor, a] }, 'Routing table "GET/x" [1]. "Extra" is not explicitly registered as an AUTHS wrapper.'],
+    ["PreAuth reused as PostAuth", { "GET/ok": [SameSite, Public, a], "GET/x": [Public, SameSite, b] }, 'Routing table "GET/x" [1]. "SameSite" is positioned as PostAuth, but already used as PreAuth.'],
+    ["EndPoint reused as PostAuth", { "GET/ok": [Public, a], "GET/x": [Public, a, b] }, 'Routing table "GET/x" [1]. "a" is positioned as PostAuth, but already used as EndPoint.'],
+    ["decorator returns non-fn", { "GET/x": [BadDecorator, Public, a] }, 'Routing decorator "BadDecorator" must return a function.'],
+  ]) checkThrows(name, () => makeRouter(table, AUTHS), expected);
+
+  checkThrows("empty AUTHS", () => makeRouter({ "GET/x": [Public, a] }, []), "AUTHS must be a non-empty array of auth wrappers.");
+
+  const filteredRow = [null, GoogleAuth, undefined, false, 0, , TwoFactor, ReadAccess, a, null];
+  const filteredRouter = makeRouter({ "GET/filtered": filteredRow }, AUTHS);
+  check("chained auths & filtered row name", filteredRouter.match("GET/filtered").func.name, "#GoogleAuth#TwoFactor-ReadAccess=a");
+  check("original row not mutated", filteredRow.length, 10);
+
+  const sharedRouter = makeRouter({ "GET/1": [Public, a], "GET/2": [Public, a] }, AUTHS);
+  check("identity Public does not clobber shared endpoint name", sharedRouter.match("GET/2").func.name, "#Public=a");
+
+  const env = { googleToken: "valid-token", code: "123456", etag: '"v1"', readable: ["allowed"] };
   const auth = { Authorization: "Bearer valid-token" };
   const sameSite = { Origin: "https://example.com" };
-  const cached = { "If-None-Match": '"version-1"' };
+  const cached = { "If-None-Match": '"v1"' };
   const cases = [
-    { name: "root fallback", path: "/", body: "a" },
-    { name: "general fallback", path: "/other/path", body: "a" },
-    { name: "admin fallback", path: "/admin/file", headers: auth, body: "b" },
-    { name: "exact route before fallback", path: "/admin/checkLogin", headers: auth, body: "c" },
-    { name: "missing authentication", path: "/admin/checkLogin", status: 401, body: "Unauthorized" },
-    { name: "invalid authentication", path: "/admin/file", headers: { Authorization: "Bearer wrong" }, status: 401, body: "Unauthorized" },
-    { name: "same-site data", path: "/data/file.json", headers: sameSite, body: "d", etag: env.etag },
-    { name: "cached data", path: "/data/file.json", headers: { ...sameSite, ...cached }, status: 304, body: "", etag: env.etag },
-    { name: "different ETag", path: "/data/file.json", headers: { ...sameSite, "If-None-Match": '"old"' }, body: "d", etag: env.etag },
-    { name: "missing origin", path: "/data/file.json", status: 403, body: "Forbidden" },
-    { name: "cross-site data", path: "/data/file.json", headers: { Origin: "https://other.example" }, status: 403, body: "Forbidden" },
-    { name: "readable version", path: "/v/allowed/file", body: "e", etag: env.etag },
-    { name: "cached readable version", path: "/v/allowed/file", headers: cached, status: 304, body: "", etag: env.etag },
-    { name: "unreadable version cannot use cache", path: "/v/denied/file", headers: cached, status: 403, body: "Forbidden" },
-    { name: "authorized post", method: "POST", path: "/admin/allowed", headers: { ...auth, ...sameSite }, body: "f" },
-    { name: "post needs authentication", method: "POST", path: "/admin/allowed", headers: sameSite, status: 401, body: "Unauthorized" },
-    { name: "post needs same-site origin", method: "POST", path: "/admin/allowed", headers: auth, status: 403, body: "Forbidden" },
-    { name: "post needs read access", method: "POST", path: "/admin/denied", headers: { ...auth, ...sameSite }, status: 403, body: "Forbidden" },
-    { name: "unknown method", method: "DELETE", path: "/admin/checkLogin", status: 404, body: "Not found" },
+    ["root fallback", "/", {}, 200, "a"],
+    ["general fallback", "/other/path", {}, 200, "a"],
+    ["admin fallback", "/admin/file", auth, 200, "b"],
+    ["exact route before fallback", "/admin/checkLogin", auth, 200, "c"],
+    ["missing authentication", "/admin/checkLogin", {}, 401, "Unauthorized"],
+    ["invalid authentication", "/admin/file", { Authorization: "Bearer wrong" }, 401, "Unauthorized"],
+    ["same-site data", "/data/file.json", sameSite, 200, "d", env.etag],
+    ["cached data", "/data/file.json", { ...sameSite, ...cached }, 304, "", env.etag],
+    ["different ETag", "/data/file.json", { ...sameSite, "If-None-Match": '"old"' }, 200, "d", env.etag],
+    ["missing origin", "/data/file.json", {}, 403, "Forbidden"],
+    ["cross-site data", "/data/file.json", { Origin: "https://other.example" }, 403, "Forbidden"],
+    ["readable version", "/v/allowed/file", {}, 200, "e", env.etag],
+    ["cached readable version", "/v/allowed/file", cached, 304, "", env.etag],
+    ["unreadable version cannot use cache", "/v/denied/file", cached, 403, "Forbidden"],
+    ["authorized post", "/admin/allowed", { ...auth, ...sameSite }, 200, "f", null, "POST"],
+    ["post needs authentication", "/admin/allowed", sameSite, 401, "Unauthorized", null, "POST"],
+    ["post needs same-site origin", "/admin/allowed", auth, 403, "Forbidden", null, "POST"],
+    ["post needs read access", "/admin/denied", { ...auth, ...sameSite }, 403, "Forbidden", null, "POST"],
+    ["unknown method", "/admin/checkLogin", {}, 404, "Not found", null, "DELETE"],
   ];
 
-  const failures = [];
-  function check(name, actual, expected) {
-    if (actual !== expected) failures.push(`${name}: expected ${JSON.stringify(expected)}, got ${JSON.stringify(actual)}`);
-  }
-  const missingAuth = "array must include one auth wrapper.";
-  const repeatedAuth = "array includes two auth wrappers: Public, Public.";
-  for (const [name, row, reason] of [
-    ["non-array row", a, "must point to an array of functions."],
-    ["non-function in row", [Public, 1, a], "must point to an array of functions."],
-    ["missing authenticator", [Main, a], missingAuth],
-    ["repeated authenticator", [Public, Public, a], repeatedAuth],
-    ["mixed authenticators", [Public, GoogleAuth, a], "array includes two auth wrappers: Public, GoogleAuth."],
-    ["same name, different function", [function Public(next) { return next; }, a], missingAuth],
-    ["authenticator in endpoint position", [Main, Public], missingAuth],
-    ["missing endpoint after filtering", [Public, , undefined], missingAuth],
-    ["repeated authenticator after filtering", [Public, null, Public, a], repeatedAuth],
-    ["endpoint used as a wrapper", [Public, a, b], 'uses endPoint as routing wrapper "a".'],
-  ]) {
-    let message;
-    try {
-      makeRouter({ "GET/a": [Public, a], "GET/invalid": row }, authenticators);
-    } catch (error) {
-      message = error.message;
-    }
-    check(name, message, `Routing table "GET/invalid" ${reason}`);
+  for (const [name, path, headers, status, body, etag = null, method = "GET"] of cases) {
+    const res = await onFetch({ method, url: `https://example.com${path}`, headers: new Headers(headers) }, env, {});
+    check(`${name} status`, res.status, status);
+    check(`${name} body`, await res.text(), body);
+    check(`${name} ETag`, res.headers.get("ETag"), etag);
   }
 
-  const [anonymousAuthenticator] = [next => (...args) => next(...args)];
-  const [anonymousEndpoint] = [() => "filtered"];
-  const filteredRow = [null, anonymousAuthenticator, undefined, false, 0, ,
-    next => (...args) => next(...args), anonymousEndpoint, null];
-  const filteredRouter = makeRouter(
-    { "GET/filtered": filteredRow }, [anonymousAuthenticator]
-  );
-  check("filtered row with unnamed functions", filteredRouter.match("GET/filtered").func(), "filtered");
-  check("original row is not mutated", filteredRow.length, 9);
-
-  for (const test of cases) {
-    const req = {
-      method: test.method || "GET",
-      url: `https://example.com${test.path}`,
-      headers: new Headers(test.headers),
-    };
-    const response = await onFetch(req, env, {});
-    check(`${test.name} status`, response.status, test.status ?? 200);
-    check(`${test.name} body`, await response.text(), test.body);
-    check(`${test.name} ETag`, response.headers.get("ETag"), test.etag ?? null);
-  }
-  const params = router.match("GET/v/allowed/file").params;
-  check("named parameter", params.sha, "allowed");
-  check("positional parameter", params[2], "allowed");
+  const m1 = router.match("GET/v/allowed/file"), m2 = router.match("GET/v/other/file");
+  check("named parameter", m1.params.sha, "allowed");
+  check("positional parameter", m1.params[2], "allowed");
+  check("fresh params per match", m1.params !== m2.params && m1.params.sha === "allowed", true);
   check("router description", router.toString(),
-    `GET/admin/checkLogin: Main_GoogleAuth_C[]
-GET/admin/*: Main_GoogleAuth_B[]
-GET/data/:param: Main_SameSite_Public_ETag_D[,,file]
-GET/v/:param/*: Main_Public_ETag_ReadAccess_E[,,sha]
-GET/*: Main_Public_A[]
-POST/admin/:param: Main_GoogleAuth_SameSite_ReadAccess_F[,,id]`);
+    `GET/admin/checkLogin: +Main#GoogleAuth=c[]
+GET/admin/*: +Main#GoogleAuth=b[]
+GET/data/:param: +Main+SameSite#Public-ETag=d[,,file]
+GET/v/:param/*: +Main#Public-ETag-ReadAccess=e[,,sha]
+GET/*: +Main#Public=a[]
+POST/admin/:param: +Main+SameSite#GoogleAuth-ReadAccess=f[,,id]`);
 
-  const loggedErrors = [];
-  const originalError = console.error;
+  const logged = [];
+  const ogErr = console.error;
   try {
-    console.error = error => loggedErrors.push(error);
-    const req = { method: "GET", url: "https://example.com/v/allowed/file", headers: new Headers() };
-    const response = await onFetch(req, { ...env, readable: null }, {});
-    check("unexpected error status", response.status, 500);
-    check("unexpected error body", await response.text(), "Internal error");
-    check("unexpected error logged", loggedErrors[0] instanceof TypeError, true);
-  } finally {
-    console.error = originalError;
-  }
+    console.error = e => logged.push(e);
+    const res = await onFetch({ method: "GET", url: "https://example.com/v/allowed/file", headers: new Headers() }, { ...env, readable: null }, {});
+    check("unexpected error status", res.status, 500);
+    check("unexpected error body", await res.text(), "Internal error");
+    check("unexpected error logged", logged[0] instanceof TypeError, true);
+  } finally { console.error = ogErr; }
 
   const result = document.createElement("pre");
-  result.textContent = failures.length ? failures.join("\n") : `All ${cases.length} request cases, router checks, and error handling checks passed.`;
+  result.textContent = failures.length ? failures.join("\n") : `All ${cases.length} request cases, role/validation checks, and error handling checks passed.`;
   document.body.append(result);
   if (failures.length) throw new Error(result.textContent);
 </script>

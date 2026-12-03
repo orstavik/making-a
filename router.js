@@ -27,7 +27,7 @@ class Router {
   constructor(routingTable, roles) {
     for (let [pathRaw, row] of Object.entries(routingTable)) {
       const func = Router.reduceFunc(row, roles);
-      if (pathRaw.match(/^\/|\/$|\/\:\/|\*(?!$)/gi))
+      if (/^\/|\/$|\/\/|(^|\/):(\/|$)|\*(?!$)/.test(pathRaw))
         throw new Error(`Path cannot start or end with "/", or contain "/:/" or "*": ${pathRaw}`);
       const segsRaw = pathRaw.split("/");
       const segs = segsRaw.map(s => s[0] === ":" ? ":param" : s);
@@ -65,7 +65,7 @@ class Router {
    * prints a simple list of all endPoints in alphabetical and priority order.
    */
   toString() {
-    const sortable = (s) => s.replace(":", '\uFFFE').replace("*", '\uFFFF');
+    const sortable = s => s.replaceAll(":", "\uFFFE").replaceAll("*", "\uFFFF");
     return Object.entries({ ...this.#flat, ...this.#flatTree })
       .sort(([a], [b]) => (a = sortable(a)) < (b = sortable(b)) ? -1 : a > b ? 1 : 0)
       .map(([path, { func, names }]) => path + ": " + func.name + "[" + (names || "") + "]")
@@ -76,9 +76,11 @@ class Router {
     const endPoint = funcs.at(-1);
     let name = ROLES.EndPoint + endPoint.name;
     return funcs.slice(0, -1).reduceRight((inner, decorator) => {
-      const wrapped = decorator(inner);
+      let wrapped = decorator(inner);
       if (typeof wrapped !== "function")
         throw new Error(`Routing decorator "${decorator.name}" must return a function.`);
+      if (wrapped === inner)
+        wrapped = (...args) => inner(...args);
       name = roles.get(decorator) + decorator.name + name;
       return Object.defineProperty(wrapped, "name", { value: name });
     }, endPoint);
@@ -86,6 +88,8 @@ class Router {
 }
 
 function checkRoutingTable(routingTableOg, AUTHS) {
+  if (!Array.isArray(AUTHS) || !AUTHS.length)
+    throw new Error("AUTHS must be a non-empty array of auth wrappers.");
   const roles = new Map();
   for (let fn of AUTHS)
     roles.set(fn, ROLES.Auth);
@@ -109,6 +113,8 @@ function checkRoutingTable(routingTableOg, AUTHS) {
     if (publicAuth !== -1 && firstAuth !== lastAuth)
       throw new Error(`Routing table "${path}" [${publicAuth}]. Public auth ("${Public.name}") is mixed with other auth wrappers.`);
     for (let i = 0; i < row.length; i++) {
+      if(row.indexOf(row[i]) !== i)
+        throw new Error(`Routing table "${path}" [${i}]. "${row[i].name}" is used multiple times.`);
       const type = i < firstAuth ? ROLES.PreAuth : i <= lastAuth ? ROLES.Auth : i < end ? ROLES.PostAuth : ROLES.EndPoint;
       const role = roles.get(row[i]);
       if (role && role !== type)

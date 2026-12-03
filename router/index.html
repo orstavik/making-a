@@ -1,38 +1,30 @@
 <script id="demo" type="module">
   import { makeRouter } from "../router.js";
 
-  const Public = next => (...args) => next(...args);
-  const authenticators = [Public];
+  const Public = next => next;
+  const AUTHS = [Public];
 
-  const one = p => "one" + (p ? JSON.stringify(p) : "");
-  const two = p => "two" + (p ? JSON.stringify(p) : "");
-  const three = p => "three" + (p ? JSON.stringify(p) : "");
-  const four = p => "four" + (p ? JSON.stringify(p) : "");
-  
-  const routingTable = {
+  const one = p => "one" + JSON.stringify(p);
+  const two = p => "two" + JSON.stringify(p);
+  const three = p => "three" + JSON.stringify(p);
+  const four = p => "four" + JSON.stringify(p);
+
+  window.router = makeRouter({
     "GET/*": [Public, one],
     "GET/admin/*": [Public, two],
     "GET/data/aPath.json": [Public, three],
     "GET/v/:sha/*": [Public, four],
-  };
-
-  window.router = makeRouter(routingTable, authenticators);
+  }, AUTHS);
 </script>
 
 <h2>Router</h2>
-<div>
-  Pass the routing table and the set of authenticator wrappers to <code>makeRouter</code>.
-</div>
+<div>Pass the routing table and <code>AUTHS</code> array (with <code>Public</code> at <code>AUTHS[0]</code>) to <code>makeRouter</code>.</div>
 <ol>
-  <li>List the endPoint functions as [...wrapperFunction, endPointFunction],
-    with exactly one wrapper from the authenticators set on each row.</li>
-  <li>Falsy entries and array holes are removed before validation. Only the last
-    function can be an endpoint. Functions may be unnamed.</li>
-  <li>Public explicitly allows anonymous requests. Choose the wrapper order for each route.
-    An earlier wrapper can return before the authenticator runs.</li>
-  <li>The sequence of functions in the map is outermost wrapper to innermost endPointFunction.
-    This establishes a visual pattern in the definition map that is easy to read.</li>
-  <li>Add the HTTP method (GET, POST) as the first path/route segment.</li>
+  <li>List each route as <code>[...PreAuth, ...Auth, ...PostAuth, endPoint]</code> from outermost decorator to innermost endpoint.</li>
+  <li>Falsy entries and array holes are filtered out. Every function must be named and used at most once per route.</li>
+  <li>Each function has one fixed role across the router: <code>PreAuth</code> (<code>+</code>), <code>Auth</code> (<code>#</code>), <code>PostAuth</code> (<code>-</code>), or <code>EndPoint</code> (<code>=</code>).</li>
+  <li><code>Public</code> explicitly marks anonymous routes and cannot be mixed with other <code>AUTHS</code> wrappers. Non-<code>Public</code> <code>AUTHS</code> wrappers may be chained contiguously.</li>
+  <li>Prefix routes with the HTTP method (<code>GET/...</code>, <code>POST/...</code>).</li>
 </ol>
 <h3>Example code</h3>
 <pre>
@@ -40,105 +32,55 @@
 </pre>
 
 <h2>Router Usage</h2>
-<div>
-  The router is used in the onFetch function as follows:
-</div>
 <ol>
-  <li>The router will match the route to an endPoint `{func, names, params}`, or undefined.</li>
-  <li>For a route like GET/user/:user/role/:role matched against a path like /user/bob/role/boss,
-    the params object will be {0: "bob", user: "bob", 1: "boss", role: "boss"}.</li>
+  <li><code>router.match(path)</code> returns <code>{ func, params }</code> or <code>undefined</code>.</li>
+  <li>Matching <code>GET/user/:user/role/:role</code> against <code>GET/user/bob/role/boss</code> produces <code>params</code> <code>{ 2: "bob", user: "bob", 4: "boss", role: "boss" }</code>.</li>
 </ol>
-<h3>Example code</h3>
 <pre>
 async function onFetch(req, env, ctx) {
-  const endPoint = router.match(req.method + req.url.pathname);
-  if (!endPoint)
-    return new Response("Not found", { status: 404 });
-  const { func, params } = endPoint;
-  req.params = params;
-  return func(req, env, ctx);
+  const endPoint = router.match(req.method + new URL(req.url).pathname);
+  if (!endPoint) return new Response("Not found", { status: 404 });
+  req.params = endPoint.params;
+  return endPoint.func(req, env, ctx);
 }
 </pre>
 
-<h2>Router priority:</h2>
-<div>"/fixed/path" before "/:param/path" before "/fallback/*".</div>
-<ol>
-  <lh>Router priority:</lh>
-  <li>fixed endPoint "whatever/something"</li>
-  <li>param endPoint "whatever/:param"</li>
-  <li>fixed fallback "whatever/*"</li>
-  <li>param fallback ":param/*"</li>
-</ol>
-
-Example:
+<h2>Router priority</h2>
+<div><code>fixed/path</code> &gt; <code>:param/path</code> &gt; <code>fixed/*</code> &gt; <code>:param/*</code></div>
 <pre>
 {
-  "/admin": 1,
-  "/admin/*": 3,
-  "/admin/manifest.json": 1,
-  "/admin/files/*": 3,
+  "/admin": 1,               // exact index route vs "/admin/*" subtree
+  "/admin/manifest.json": 1, // exact route overrides "/admin/*"
   "/admin/files/hello.txt": 1,
-  "/user/root": 1,
-  "/user/:user": 2,
-  "/user/:user/something": 1,
-  "/user/:user/else": 1,
-  "/user/:user/*": 4,
+  "/admin/files/*": 3,       // deeper fallback overrides "/admin/*"
+  "/admin/*": 3,
+  "/user/root": 1,           // static overrides ":user"
   "/user/root/something": 1,
+  "/user/:user/something": 1,
+  "/user/:user": 2,          // "/user/bob" -> ":user", "/user/bob/x" -> ":user/*"
+  "/user/:user/*": 4,
 }
 </pre>
-
-<ol>
-  <li>"/admin" vs "/admin/*":
-    We want the index.html of "example.com/admin" to be separate from
-    the function that parses paths like "example.com/admin/selection/this?or=that".
-  </li>
-  <li>"/admin/*" vs "/admin/manifest.json":
-    We want to be able to override the "/admin/" generic handler for specific paths.
-  </li>
-  <li>"/admin/*" vs "/admin/files/*" vs "/admin/files/hello.txt":
-    More precise routes override less precise routes.
-  </li>
-  <li>"/admin/user/root" vs "/admin/user/:user":
-    Static routes override param routes.
-  </li>
-  <li>"/admin/user/:user" vs "/admin/user/*":
-    /admin/user/bob => /admin/user/:user <br>
-    /admin/user/bob/something => /admin/user/*
-  </li>
-</ol>
 
 <script type="module">
   const OG = console.log;
-  console.log = (...args) => { OG(...args); document.body.append(Object.assign(document.createElement("pre"), { textContent: args.join(" ") })) };
+  console.log = (...a) => (OG(...a), document.body.append(Object.assign(document.createElement("pre"), { textContent: a.join(" ") })));
 
-  const RouterTests = [
-    {
-      name: "test1",
-      router: window.router,
-      routerToString:
-        `GET/admin/*: Public_Two[]
-GET/data/aPath.json: Public_Three[]
-GET/v/:param/*: Public_Four[,,sha]
-GET/*: Public_One[]`,
-      pairs: [
-        { pathname: '/v/sha1234/bob', res: 'four{"2":"sha1234","sha":"sha1234"}' },
-        { pathname: '/404', res: 'one{}' },
-        { pathname: '/', res: 'one{}' },
-        { pathname: '/admin/', res: 'two{}' },
-        { pathname: '/data/aPath.json', res: 'three{}' },
-        // { pathname: '/sha1234/bob', res: 'one' },
-      ]
-    }
-  ]
-  for (let { router, routerToString, pairs } of RouterTests) {
-    console.log("SETUP", router.toString() === routerToString);
-    for (let { pathname, res } of pairs) {
-      const { func, params } = router.match("GET" + pathname);
-      const output = func(params).toString();
-      if (output === res)
-        console.log(func.name, true);
-      else
-        console.log(func.name, params, output, res);
-    }
+  const expected = `GET/admin/*: #Public=two[]
+GET/data/aPath.json: #Public=three[]
+GET/v/:param/*: #Public=four[,,sha]
+GET/*: #Public=one[]`;
+
+  console.log("SETUP", window.router.toString() === expected);
+  for (const [pathname, res] of [
+    ["/v/sha1234/bob", 'four{"2":"sha1234","sha":"sha1234"}'],
+    ["/404", "one{}"],
+    ["/", "one{}"],
+    ["/admin/", "two{}"],
+    ["/data/aPath.json", "three{}"],
+  ]) {
+    const { func, params } = window.router.match("GET" + pathname);
+    const out = func(params);
+    console.log(func.name, out === res ? true : JSON.stringify({ params, out, res }));
   }
 </script>
