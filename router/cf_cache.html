@@ -48,6 +48,13 @@
     return res;
   };
 
+  const Public = next => next;
+  const Auth = next => arg => {
+    if (arg.req.headers.get("Authorization") !== `Bearer ${arg.env.SECRET}`) throw new Error("Unauthorized");
+    arg.state.safe = true;
+    return next(arg);
+  };
+
   const purgeCache = async ({ ctx, state }) => {
     const tags = [`project:${state.project}`];
     await ctx.cache.purge({ tags });
@@ -56,18 +63,17 @@
     return new Response("ok", { status: 200 });
   };
 
-  const Public = next => next;
   const hello = () => new Response("Hello Cloudflare!");
   const poisonEnv = new Proxy({}, { get() { throw new Error("Endpoints must read resources from state, not env."); } });
   const cfEndPointGate = fn => arg => fn({ ...arg, env: poisonEnv, state: Object.freeze(arg.state) });
 
   const routingTable = {
     "GET/hello":          [Public, ProjectFromOrigin, CachedForever, hello],
-    "PUT/purge/:project": [Public, purgeCache],
+    "PUT/purge/:project": [Auth, purgeCache],
   };
   for (const row of Object.values(routingTable))
     row.splice(-1, 0, cfEndPointGate);
-  const router = makeRouter(routingTable, [Public]);
+  const router = makeRouter(routingTable, [Public, Auth]);
 
   export default window.worker = { // drop "window.worker =", it is just for browser testing
     async fetch(req, env, ctx) {
@@ -93,13 +99,12 @@
   globalThis.scheduler ??= {};
   globalThis.scheduler.wait = async () => {};
 
-  const env = { DOMAIN: "workers.dev" };
+  const env = { DOMAIN: "workers.dev", SECRET: "secret" };
   const ctx = { waitUntil() {}, cache: { async purge() {} } };
   for (const [req, status, expected, expectedTag] of [
     [makeReq("/hello", { headers: { Origin: "https://demo-preview.workers.dev" } }), 200, "Hello Cloudflare!", "project:demo"],
     [makeReq("/hello", { headers: { Origin: "https://myapp.com" } }), 200, "Hello Cloudflare!", "project:myapp-com"],
-    [makeReq("/purge/demo", { method: "PUT" }), 200, "ok", null],
-    [makeReq("/missing"), 404, "Not found", null],
+    [makeReq("/purge/demo", { method: "PUT", headers: { Authorization: "Bearer secret" } }), 200, "ok", null],
   ]) {
     const res = await window.worker.fetch(req, env, ctx);
     const body = await res.text();

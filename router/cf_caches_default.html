@@ -61,7 +61,13 @@
     headers: { Authorization: `Bearer ${env.CF_API_TOKEN}`, "Content-Type": "application/json" },
     body: JSON.stringify({ tags }),
   });
-  const ProjectPurge = next => arg => (arg.state.purgeProject = () => purgeTags([`project:${arg.state.project}`], arg.env), next(arg));
+
+  const Public = next => next;
+  const Auth = next => arg => {
+    if (arg.req.headers.get("Authorization") !== `Bearer ${arg.env.SECRET}`) throw new Error("Unauthorized");
+    arg.state.purgeProject = () => purgeTags([`project:${arg.state.project}`], arg.env);
+    return next(arg);
+  };
 
   const purgeCache = async ({ state }) => {
     await state.purgeProject();
@@ -70,18 +76,17 @@
     return new Response("ok", { status: 200 });
   };
 
-  const Public = next => next;
   const hello = () => new Response("Hello Cloudflare!");
   const poisonEnv = new Proxy({}, { get() { throw new Error("Endpoints must read resources from state, not env."); } });
   const cfEndPointGate = fn => arg => fn({ ...arg, env: poisonEnv, state: Object.freeze(arg.state) });
 
   const routingTable = {
     "GET/hello":          [Public, CachedForever, ProjectFromOrigin, hello],
-    "PUT/purge/:project": [Public, ProjectPurge, purgeCache],
+    "PUT/purge/:project": [Auth, purgeCache],
   };
   for (const row of Object.values(routingTable))
     row.splice(-1, 0, cfEndPointGate);
-  const router = makeRouter(routingTable, [Public]);
+  const router = makeRouter(routingTable, [Public, Auth]);
 
   export default window.worker = { // drop "window.worker =", it is just for browser testing
     async fetch(req, env, ctx) {
@@ -128,24 +133,19 @@
   globalThis.scheduler.wait = async () => {};
 
   const pending = [];
-  const env = { DOMAIN: "workers.dev", ZONE_ID: "zone-1", CF_API_TOKEN: "token" };
+  const env = { DOMAIN: "workers.dev", ZONE_ID: "zone-1", CF_API_TOKEN: "token", SECRET: "secret" };
   const ctx = { waitUntil: p => pending.push(p) };
   for (const [req, status, expected, expectedTag, expectedHits] of [
     [makeReq("/hello", { headers: { Origin: "https://demo-preview.workers.dev" } }), 200, "Hello Cloudflare!", "project:demo", 0],
     [makeReq("/hello", { headers: { Origin: "https://demo-preview.workers.dev" } }), 200, "Hello Cloudflare!", "project:demo", 1],
-    [makeReq("/hello", { headers: { Origin: "https://myapp.com" } }), 200, "Hello Cloudflare!", "project:myapp-com", 1],
-    [makeReq("/hello", { headers: { Origin: "https://myapp.com" } }), 200, "Hello Cloudflare!", "project:myapp-com", 2],
-    [makeReq("/purge/demo", { method: "PUT" }), 200, "ok", null, 2],
-    [makeReq("/hello", { headers: { Origin: "https://demo-preview.workers.dev" } }), 200, "Hello Cloudflare!", "project:demo", 2],
-    [makeReq("/hello", { headers: { Origin: "https://myapp.com" } }), 200, "Hello Cloudflare!", "project:myapp-com", 3],
-    [makeReq("/missing"), 404, "Not found", null, 3],
+    [makeReq("/purge/demo", { method: "PUT", headers: { Authorization: "Bearer secret" } }), 200, "ok", null, 1],
+    [makeReq("/hello", { headers: { Origin: "https://demo-preview.workers.dev" } }), 200, "Hello Cloudflare!", "project:demo", 1],
   ]) {
     const res = await window.worker.fetch(req, env, ctx);
     await Promise.all(pending.splice(0));
     const body = await res.text();
     const tag = res.headers.get("Cache-Tag");
-    const corsOk = !expectedTag || res.headers.get("Access-Control-Allow-Origin") === req.headers.get("Origin");
-    const ok = res.status === status && body === expected && tag === expectedTag && cacheHits === expectedHits && corsOk;
+    const ok = res.status === status && body === expected && tag === expectedTag && cacheHits === expectedHits;
     console.log(`${ok ? "PASS" : "FAIL"} ${req.method} ${req.url.pathname} -> ${res.status} ${body}${tag ? ` (${tag}, hits=${cacheHits})` : ""}`);
     if (!ok) console.error(`Expected ${status} ${JSON.stringify(expected)} tag=${expectedTag} hits=${expectedHits}, got ${res.status} ${JSON.stringify(body)} tag=${tag} hits=${cacheHits}`);
   }

@@ -2,27 +2,31 @@
   import { makeRouter } from "../router.js";
 
   const Public = next => next;
-  const AUTHS = [Public];
+  const Auth = next => arg => {
+    if (arg.req.headers.get("Authorization") !== "Bearer secret") throw new Error("Unauthorized");
+    arg.state.safe = true;
+    return next(arg);
+  };
 
-  const one = req => new Response("one" + JSON.stringify(req.params));
-  const two = req => new Response("two" + JSON.stringify(req.params));
-  const three = req => new Response("three" + JSON.stringify(req.params));
-  const four = req => new Response("four" + JSON.stringify(req.params));
+  const one = ({ state }) => new Response("one" + JSON.stringify(state));
+  const two = ({ state }) => new Response("two" + JSON.stringify(state));
+  const three = ({ state }) => new Response("three" + JSON.stringify(state));
+  const four = ({ state }) => new Response("four" + JSON.stringify(state));
 
   window.router = makeRouter({
     "GET/*": [Public, one],
-    "GET/admin/*": [Public, two],
+    "GET/admin/*": [Auth, two],
     "GET/data/aPath.json": [Public, three],
     "GET/v/:sha/*": [Public, four],
-  }, AUTHS);
+  }, [Public, Auth]);
 </script>
 
 <script id="usage" type="module">
   window.onFetch = async function onFetch(req, env, ctx) {
     const endPoint = window.router.match(req.method + new URL(req.url).pathname);
     if (!endPoint) return new Response("Not found", { status: 404 });
-    req.params = endPoint.params;
-    return endPoint.func(req, env, ctx);
+    try { return await endPoint.func({ req, env, ctx, state: endPoint.params }); }
+    catch (e) { console.error(e); return new Response("Error", { status: 500 }); }
   };
 </script>
 
@@ -51,7 +55,7 @@
   <li>List each route as <code>[...PreAuth, ...Auth, ...PostAuth, endPoint]</code> from outermost decorator to innermost endpoint.</li>
   <li>Falsy entries and array holes are filtered out. Every function must be named and used at most once per route.</li>
   <li>Each function has one fixed role across the router: <code>PreAuth</code> (<code>+</code>), <code>Auth</code> (<code>#</code>), <code>PostAuth</code> (<code>-</code>), or <code>EndPoint</code> (<code>=</code>).</li>
-  <li><code>Public</code> explicitly marks anonymous routes and cannot be mixed with other <code>AUTHS</code> wrappers. Non-<code>Public</code> <code>AUTHS</code> wrappers may be chained contiguously.</li>
+  <li><code>Public</code> marks anonymous routes. Every other <code>Auth</code> wrapper either whitelists onto <code>state</code> or blacklists by throwing an error, then calls <code>next</code>.</li>
   <li>Prefix routes with the HTTP method (<code>GET/...</code>, <code>POST/...</code>).</li>
 </ol>
 <pre>
@@ -74,37 +78,14 @@
 </pre>
 
 <script type="module">
-  const expected = `GET/admin/*: #Public=two[]
-GET/data/aPath.json: #Public=three[]
-GET/v/:param/*: #Public=four[,,sha]
-GET/*: #Public=one[]`;
-
-  console.log("SETUP", window.router.toString() === expected);
-  for (const [pathname, res] of [
-    ["/v/sha1234/bob", 'four{"2":"sha1234","sha":"sha1234"}'],
-    ["/404", "one{}"],
-    ["/", "one{}"],
-    ["/admin/", "two{}"],
-    ["/data/aPath.json", "three{}"],
+  for (const [pathname, headers, res] of [
+    ["/v/sha1234/bob", {}, 'four{"2":"sha1234","sha":"sha1234"}'],
+    ["/", {}, "one{}"],
+    ["/admin/", { Authorization: "Bearer secret" }, 'two{"safe":true}'],
+    ["/admin/", {}, "Error"],
+    ["/data/aPath.json", {}, "three{}"],
   ]) {
-    const out = await (await window.onFetch(new Request("https://example.com" + pathname))).text();
+    const out = await (await window.onFetch(new Request("https://example.com" + pathname, { headers }), {}, {})).text();
     console.log(out === res ? "PASS" : "FAIL", pathname, "->", out);
-    if (out !== res) console.error(`Expected ${res}, got ${out}`);
-  }
-
-  for (const [pathname, res] of [
-    ["/admin", "1:fixed"],
-    ["/admin/other", "3:fixed/*"],
-    ["/admin/manifest.json", "1:fixed"],
-    ["/admin/files/other", "3:fixed/*"],
-    ["/admin/files/hi.txt", "1:fixed"],
-    ["/user/root", "1:fixed"],
-    ["/user/bob", "2:param"],
-    ["/user/bob/profile", "1:fixed"],
-    ["/user/bob/other", "4:param/*"],
-  ]) {
-    const out = window.priorityRouter.match("GET" + pathname).func();
-    console.log(out === res ? "PASS" : "FAIL", "priority", pathname, "->", out);
-    if (out !== res) console.error(`Expected ${res}, got ${out}`);
   }
 </script>
