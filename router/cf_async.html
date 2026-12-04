@@ -1,0 +1,87 @@
+<script id="worker" type="module">
+  import { makeRouter } from "../router.js";
+
+  const getCookie = (req, name) => req.headers.get("Cookie")?.split(";")
+    .map(c => c.trim().split("=")).findLast(([k]) => k === name)?.[1];
+
+  const Public = next => next;
+  const Auth = next => arg => {
+    const token = getCookie(arg.req, "__Session__");
+    if (!token) throw new Error("Unauthorized");
+    const proceed = user => {
+      if (!user) throw new Error("Unauthorized");
+      arg.state.user = user;
+      return next(arg);
+    };
+    const user = token === arg.env.ADMIN_SESSION ? "Admin" : arg.env.SESSIONS.get(token);
+    return typeof user?.then === "function" ? user.then(proceed) : proceed(user);
+  };
+
+  const hello = () => new Response("Hello Cloudflare!");
+  const secret = ({ state }) => new Response(`Top secret for ${state.user}`);
+
+  const onErr = e => {
+    try { console.error(e); } catch {}
+    return new Response("Internal Error", { status: 500 });
+  };
+  const cfErrorGate = next => arg => {
+    try {
+      const v = next(arg);
+      return typeof v?.then === "function" ? Promise.resolve(v).catch(onErr) : v;
+    } catch (e) {
+      return onErr(e);
+    }
+  };
+  const poisonEnv = new Proxy({}, { get() { throw new Error("Endpoints must read resources from state, not env."); } });
+  const cfEndPointGate = fn => arg => fn({ ...arg, env: poisonEnv, state: Object.freeze(arg.state) });
+
+  const routingTable = {
+    "GET/hello":  [Public, hello],
+    "GET/secret": [Auth, secret],
+  };
+  for (const row of Object.values(routingTable)) {
+    row.unshift(cfErrorGate);
+    row.splice(-1, 0, cfEndPointGate);
+  }
+  const router = makeRouter(routingTable, [Public, Auth]);
+
+  export default window.worker = { // drop "window.worker =", it is just for browser testing
+    fetch(req, env, ctx) {
+      Object.defineProperty(req, "url", { value: new URL(req.url) });
+      const endPoint = router.match(req.method + req.url.pathname);
+      if (!endPoint) return new Response("Not found", { status: 404 });
+      return endPoint.func({ req, env, ctx, state: endPoint.params });
+    }
+  };
+</script>
+
+<h2>Cloudflare Router Sync/Async Example</h2>
+<p>Minimal Worker handling sync paths synchronously and async paths via promises without <code>async</code>/<code>await</code>, guarded by <code>cfErrorGate</code>.</p>
+<pre>
+  <script>document.currentScript.replaceWith(document.getElementById("worker").textContent)</script>
+</pre>
+
+<script type="module">
+  const makeReq = (path, headers) => Object.defineProperty(new Request("https://hello.workers.dev" + path), "headers", { value: new Headers(headers) });
+  const env = {
+    ADMIN_SESSION: "admin",
+    SESSIONS: { async get(token) { return token === "secret" ? "Ada" : null; } },
+  };
+  const ctx = { waitUntil() {} };
+
+  for (const [req, expectAsync, status, expected] of [
+    [makeReq("/hello"), false, 200, "Hello Cloudflare!"],
+    [makeReq("/secret", { Cookie: "__Session__=admin" }), false, 200, "Top secret for Admin"],
+    [makeReq("/secret"), false, 500, "Internal Error"],
+    [makeReq("/secret", { Cookie: "__Session__=secret" }), true, 200, "Top secret for Ada"],
+    [makeReq("/secret", { Cookie: "__Session__=invalid" }), true, 500, "Internal Error"],
+  ]) {
+    const out = window.worker.fetch(req, env, ctx);
+    const isAsync = typeof out?.then === "function";
+    const res = isAsync ? await out : out;
+    const body = await res.text();
+    const ok = isAsync === expectAsync && res.status === status && body === expected;
+    console.log(`${ok ? "PASS" : "FAIL"} ${req.method} ${req.url.pathname} (${isAsync ? "async" : "sync"}) -> ${res.status} ${body}`);
+    if (!ok) console.error(`Expected async=${expectAsync} ${status} ${JSON.stringify(expected)}, got async=${isAsync} ${res.status} ${JSON.stringify(body)}`);
+  }
+</script>
