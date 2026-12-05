@@ -37,7 +37,7 @@
   const cfEndPointGate = fn => arg => fn({ ...arg, env: poisonEnv, state: Object.freeze(arg.state) });
 
   const routingTable = {
-    "GET/hello": [Public, hello],
+    "GET/hello":  [Public, hello],
     "GET/secret": [Auth, secret],
   };
   for (const row of Object.values(routingTable))
@@ -56,8 +56,7 @@
 </script>
 
 <h2>Cloudflare Router Memoize Example</h2>
-<p>Minimal Worker extracted from <code>cf_auth.html</code> where <code>Auth</code> memoizes an async session lookup with
-  <code>MemoizeTtl</code>.</p>
+<p>Minimal Worker extracted from <code>cf_auth.html</code> where <code>Auth</code> memoizes an async session lookup with <code>MemoizeTtl</code>.</p>
 <pre>
   <script>document.currentScript.replaceWith(document.getElementById("worker").textContent)</script>
 </pre>
@@ -68,7 +67,7 @@
   const env = {
     SESSIONS: { async get(token) { lookups++; return token === "secret" ? "Ada" : null; } },
   };
-  const ctx = { waitUntil() { } };
+  const ctx = { waitUntil() {} };
 
   for (const [req, status, expected, expectedLookups] of [
     [makeReq("/hello"), 200, "Hello Cloudflare!", 0],
