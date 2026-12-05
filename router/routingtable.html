@@ -56,7 +56,7 @@
     const badRoutesResult = Object.fromEntries(Object.entries(badRoutes).map(([route, table]) => {
       try {
         makeRouter(table, AUTHS);
-        return [route, "error, should fail"];
+        return [route, "error." + JSON.stringify(table)];
       } catch (e) {
         return [route, "ok. " + e.message];
       }
