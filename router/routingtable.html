@@ -48,14 +48,6 @@
       IllegalDecorator: { "GET/a": [Public, notDecorator, endPoint] },
     };
 
-    for (const [route, table] of Object.entries(badRoutes)) {
-      try {
-        makeRouter(table, AUTHS);
-        console.error(route, JSON.stringify(table));
-      } catch (e) {
-      }
-    }
-
     const routes = {
       "GET/auth/login": [Public, function auth() { }],
       "GET/auth/checkLogin": [Public, function checkLogin() { }],
@@ -82,7 +74,6 @@
     const router = makeRouter(routes, [Public]);
 
     const successfulTests = {
-      //path: [functionName, paramsObj]
       "GET/auth/login": ["auth", {}],
       "GET/sites/hello/images/logo.png": ["site", { name: "hello", "*": ["images", "logo.png"] }],
       "GET/sites/hello/index.html": ["site", { name: "hello", "*": ["index.html"] }],
@@ -107,16 +98,6 @@
       "GET/a/42/y": ["getAY", { id: "42" }],
     };
 
-    for (const [path, [funcName, params]] of Object.entries(successfulTests)) {
-      const { params: matchedParams, func } = router.match(path);
-      if (func.name !== funcName)
-        console.error(path, `fail path to func: expected ${funcName}, got ${func.name}`);
-      const actual = JSON.stringify(matchedParams);
-      const expected = JSON.stringify(params);
-      if (actual !== expected)
-        console.error(path, `fail params parsing: expected ${expected}, got ${actual}`);
-    }
-
     const failedTests = {
       //path: errorMsg
       "GET/sites/hello": "no trailing slash: 404 today",
@@ -131,6 +112,24 @@
       "GET/api/cubes/my-cube/unknown": "404",
     };
 
+    for (const [route, table] of Object.entries(badRoutes)) {
+      try {
+        makeRouter(table, AUTHS);
+        console.error(route, JSON.stringify(table));
+      } catch (e) {
+      }
+    }
+
+    for (const [path, [funcName, params]] of Object.entries(successfulTests)) {
+      const { params: matchedParams, func } = router.match(path);
+      if (func.name !== funcName)
+        console.error(path, `fail path to func: expected ${funcName}, got ${func.name}`);
+      const actual = JSON.stringify(matchedParams);
+      const expected = JSON.stringify(params);
+      if (actual !== expected)
+        console.error(path, `fail params parsing: expected ${expected}, got ${actual}`);
+    }
+
     for (const [path, [funcName, expectedError]] of Object.entries(failedTests)) {
       try {
         const { params: matchedParams, func } = router.match(path);
@@ -140,7 +139,7 @@
     }
   </script>
 
-  <pre><code class="language-javascript"><pre><script>document.currentScript.replaceWith(document.getElementById("test").textContent)</script></code></pre>
+  <pre><code class="language-javascript"><script>document.currentScript.replaceWith(document.getElementById("test").textContent)</script></code>
   <link rel="stylesheet"
     href="https://cdn.jsdelivr.net/gh/highlightjs/cdn-release@11.12.0/build/styles/default.min.css">
   <script src="https://cdn.jsdelivr.net/gh/highlightjs/cdn-release@11.12.0/build/highlight.min.js"></script>
