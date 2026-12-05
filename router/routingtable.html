@@ -13,25 +13,57 @@
     import { makeRouter } from "../router.js";
 
     const Public = next => next;
+    const Auth1 = next => next;
+    const Auth2 = next => next;
+    const before = next => next;
     const endPoint = () => "endpoint";
+    const AUTHS = [Public, Auth1, Auth2];
+
+    // const authOk = makeRouter({
+    //   "GET/a": [Public, endPoint],
+    //   "GET/b": [Auth1, Auth2, endPoint],
+    //   "GET/c": [Auth2, Auth1, endPoint],
+    // }, AUTHS);
+    // const failedRouters = 
+    //   makeRouter({ "GET/a": [endPoint],}, AUTHS);
 
     const badRoutes = {
       IllegalRoutes1: { "GET/": [Public, endPoint] },
       IllegalRoutes2: { "GET/x//y": [Public, endPoint] },
       IllegalRoutes3: { "GET/x/*/y": [Public, endPoint] },
       IllegalRoutes4: { "GET/x/:/y": [Public, endPoint] },
-      illegalRoutesCombo1: {
+      IllegalRoutes5: { "GET/a": [endPoint] },
+      IllegalRoutes6: { "GET/a": [Public] },
+      IllegalRoutes7: { "GET/a": [endPoint, Public] },
+      IllegalRoutes8: { "GET/a": [before, Public, before] },
+      IllegalRoutesCombo1: {
         "GET/x/:a": [Public, endPoint],
         "GET/x/:b": [Public, endPoint],
+      },
+      IllegalRoutesCombo2: {
+        "GET/a": [before, Public, endPoint],
+        "GET/b": [Public, before, endPoint],
+      },
+      IllegalRoutesCombo3: {
+        "GET/a": [Public, before, endPoint],
+        "GET/b": [before, Public, endPoint],
+      },
+      IllegalRoutesCombo3: {
+        "GET/a": [Public, before],
+        "GET/b": [before, Public, endPoint],
+      },
+      IllegalRoutesCombo3: {
+        "GET/a": [Public, before, endPoint],
+        "GET/b": [Public, before],
       },
     };
 
     const badRoutesResult = Object.fromEntries(Object.entries(badRoutes).map(([route, table]) => {
       try {
-        makeRouter(table, [Public]);
+        makeRouter(table, AUTHS);
         return [route, "error, should fail"];
       } catch (e) {
-        return [route, "ok"];
+        return [route, "ok. " + e.message];
       }
     }));
     console.table(badRoutesResult);
@@ -69,7 +101,6 @@
       "GET/a/:id/y": [Public, function getAY() { }],
     };
     const router = makeRouter(routes, [Public]);
-    debugger
 
     const SHA = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789";
     const successfulTests = {
