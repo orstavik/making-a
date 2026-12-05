@@ -17,50 +17,97 @@
 
     // ---- the same paths as the routing table in index.js -----------------------
     const routes = {
-      "GET/auth/login": [Public, endPoint],
-      "GET/auth/callback": [Public, endPoint],
-      "GET/auth/logout": [Public, endPoint],
-      "GET/sites/:name/*": [Public, endPoint],
+      "GET/auth/login": [Public, function auth() { }],
+      "GET/auth/callback": [Public, function callback() { }],
+      "GET/auth/logout": [Public, function logout() { }],
+      "GET/auth/checkLogin": [Public, function checkLogin() { }],
+      "GET/sites/:name/*": [Public, function site() { }],
 
-      "GET/files/:token": [Public, endPoint],
-      "GET/files/:token/*": [Public, endPoint],
+      "GET/files/:token": [Public, function file() { }],
+      "GET/files/:token/*": [Public, function file() { }],
 
-      "GET/auth/checkLogin": [Public, endPoint],
-      "GET/api/cubes": [Public, endPoint],
-      "POST/api/cubes": [Public, endPoint],
-      "GET/api/cubes/:name": [Public, endPoint],
-      "GET/api/cubes/:name/versions": [Public, endPoint],
-      "POST/api/cubes/:name/save": [Public, endPoint],
-      "POST/api/cubes/:name/share": [Public, endPoint],
-      "POST/api/cubes/:name/publish": [Public, endPoint],
-      "DELETE/api/cubes/:name/publish": [Public, endPoint],
-      "GET/api/cubes/:name/files": [Public, endPoint],
-      "GET/api/cubes/:name/files/:sha": [Public, endPoint],
-      "PUT/api/cubes/:name/files/:sha": [Public, endPoint],
-      "POST/api/cubes/:name/files/:sha/link": [Public, endPoint],
-      "GET/preview/:name/*": [Public, endPoint],
-      "POST/llm/openrouter": [Public, endPoint],
-      "POST/llm/gemini": [Public, endPoint],
+      "GET/api/cubes": [Public, function listCubes() { }],
+      "POST/api/cubes": [Public, function createCube() { }],
+      "GET/api/cubes/:name": [Public, function readCube() { }],
+      "GET/api/cubes/:name/versions": [Public, function listVersions() { }],
+      "POST/api/cubes/:name/save": [Public, function saveCube() { }],
+      "POST/api/cubes/:name/share": [Public, function shareCube() { }],
+      "POST/api/cubes/:name/publish": [Public, function publishCube() { }],
+      "DELETE/api/cubes/:name/publish": [Public, function unpublishCube() { }],
+      "GET/api/cubes/:name/files": [Public, function listCubeFiles() { }],
+      "GET/api/cubes/:name/files/:sha": [Public, function sendFile() { }],
+      "PUT/api/cubes/:name/files/:sha": [Public, function uploadFile() { }],
+      "POST/api/cubes/:name/files/:sha/link": [Public, function linkFile() { }],
+      "GET/preview/:name/*": [Public, function preview() { }],
+      "POST/llm/openrouter": [Public, function openrouter() { }],
+      "POST/llm/gemini": [Public, function gemini() { }],
 
-      "GET/a/list": [Public, endPoint],
-      "GET/a/list/:x/z": [Public, endPoint],
-      "GET/a/:id": [Public, endPoint],
-      "GET/a/:id/y": [Public, endPoint],
+      "GET/a/list": [Public, function listA() { }],
+      "GET/a/list/:x/z": [Public, function listXZ() { }],
+      "GET/a/:id": [Public, function getA() { }],
+      "GET/a/:id/y": [Public, function getAY() { }],
     };
     const router = makeRouter(routes, [Public]);
     debugger
 
-    const SHA = "a".repeat(64);
+    const successfulTests = {
+      //path: [functionName, paramsObj]
+      "GET/auth/login": ["auth", {}],
+      "GET/auth/callback": ["callback", {}],
+      "GET/auth/logout": ["logout", {}],
+      "GET/sites/hello/images/logo.png": ["site", { name: "hello", rest: "images/logo.png" }],
+      "GET/sites/hello/index.html": ["site", { name: "hello", rest: "index.html" }],
+      "GET/sites/hello/": ["site", { name: "hello", rest: "" }],
+      "GET/sites/hello/a/b/c/d.js": ["site", { name: "hello", rest: "a/b/c/d.js" }],
+      "GET/sites/hello/a%20b.png": ["site", { name: "hello", rest: "a%20b.png" }],
+      "GET/sites/hello/a//b.png": ["site", { name: "hello", rest: "a//b.png" }],
+
+      "GET/files/tok123": ["file", { token: "tok123" }],
+      "GET/files/tok123/css/site.css": ["file", { token: "tok123", rest: "css/site.css" }],
+      "GET/files/tok123/": ["file", { token: "tok123", rest: "" }],
+
+      "GET/api/cubes": ["listCubes", {}],
+      "POST/api/cubes": ["createCube", {}],
+      "GET/api/cubes/my-cube": ["readCube", { name: "my-cube" }],
+      "GET/api/cubes/my-cube/versions": ["listVersions", { name: "my-cube" }],
+      "POST/api/cubes/my-cube/save": ["saveCube", { name: "my-cube" }],
+      "POST/api/cubes/my-cube/share": ["shareCube", { name: "my-cube" }],
+      "POST/api/cubes/my-cube/publish": ["publishCube", { name: "my-cube" }],
+      "DELETE/api/cubes/my-cube/publish": ["unpublishCube", { name: "my-cube" }],
+      "GET/api/cubes/my-cube/files": ["listCubeFiles", { name: "my-cube" }],
+      [`GET/api/cubes/my-cube/files/${SHA}`]: ["sendFile", { name: "my-cube", sha: SHA }],
+      [`PUT/api/cubes/my-cube/files/${SHA}`]: ["uploadFile", { name: "my-cube", sha: SHA }],
+      [`POST/api/cubes/my-cube/files/${SHA}/link`]: ["linkFile", { name: "my-cube", sha: SHA }],
+      "GET/preview/my-cube/assets/app.js": ["preview", { name: "my-cube", rest: "assets/app.js" }],
+      "GET/preview/my-cube/": ["preview", { name: "my-cube", rest: "" }],
+      "POST/llm/openrouter": ["openrouter", {}],
+      "POST/llm/gemini": ["gemini", {}],
+      "GET/a/list": ["listA", {}],
+      "GET/a/list/q/z": ["listXZ", { x: "q" }],
+      "GET/a/42": ["getA", { id: "42" }],
+      "GET/a/42/y": ["getAY", { id: "42" }],  
+    };
+
+    const failedTests = {
+      //path: [functionName, errorMsg]
+      "GET/sites/hello": ["site", "no trailing slash: 404 today"],
+      "GET/sites/hello//": ["site", "double slash: 404 today"],
+      "GET/sites/hello/a//b.png": ["site", "double slash: 404 today"],
+      "GET/sites/hello/a:b.png": ["site", "':' is legal in a URL path. 500 or 404?"],
+      "GET/sites/hello/*": ["site", "'*' at the end. 500 or 404?"],
+      "GET/files/tok123/": ["file", "no trailing slash: 404 today"],
+      "GET/files/tok123//": ["file", "double slash: 404 today"],
+      "GET/files/tok123/a//b.png": ["file", "double slash: 404 today"],
+      "GET/files/tok123/a:b.png": ["file", "':' is legal in a URL path. 500 or 404?"],
+      "GET/files/tok123/*": ["file", "'*' at the end. 500 or 404?"],
+    }
 
     // ---- match cases -----------------------------------------------------------
     // expect: { ep, params } for a match, null for "no match" (404).
     // decide: true = provisional expectation, excluded from pass/fail counts.
     const matchGroups = [
       ["Static routes", routes, [
-        ["GET/auth/login", { ep: "login", params: {} }],
-        ["GET/auth/callback", { ep: "callback", params: {} }],
-        ["GET/auth/logout", { ep: "logout", params: {} }],
-        ["GET/auth/checkLogin", { ep: "checkLogin", params: {} }],
+
         ["GET/api/cubes", { ep: "listCubes", params: {} }],
         ["POST/api/cubes", { ep: "createCube", params: {} }],
         ["POST/llm/openrouter", { ep: "openrouter", params: {} }],
@@ -77,19 +124,10 @@
         [`GET/api/cubes/my-cube/files/${SHA}`, { ep: "sendFile", params: { name: "my-cube", sha: SHA } }],
         [`PUT/api/cubes/my-cube/files/${SHA}`, { ep: "uploadFile", params: { name: "my-cube", sha: SHA } }],
         [`POST/api/cubes/my-cube/files/${SHA}/link`, { ep: "createLink", params: { name: "my-cube", sha: SHA } }],
-        ["GET/files/tok123", { ep: "sendLinkedFile", params: { token: "tok123" } }]
       ]],
       ["* routes: params.rest must hold the file path", routes, [
-        ["GET/sites/hello/images/logo.png", { ep: "site", params: { name: "hello", rest: "images/logo.png" } }],
-        ["GET/sites/hello/index.html", { ep: "site", params: { name: "hello", rest: "index.html" } }],
-        ["GET/sites/hello/", { ep: "site", params: { name: "hello", rest: "" } }],
-        ["GET/sites/hello/a/b/c/d.js", { ep: "site", params: { name: "hello", rest: "a/b/c/d.js" } }],
-        ["GET/sites/hello/a%20b.png", { ep: "site", params: { name: "hello", rest: "a%20b.png" } }, "stays encoded; index.js decodes it"],
-        ["GET/sites/hello/a//b.png", { ep: "site", params: { name: "hello", rest: "a//b.png" } }],
         ["GET/preview/my-cube/assets/app.js", { ep: "preview", params: { name: "my-cube", rest: "assets/app.js" } }],
         ["GET/preview/my-cube/", { ep: "preview", params: { name: "my-cube", rest: "" } }],
-        ["GET/files/tok123/css/site.css", { ep: "linkedPreview", params: { token: "tok123", rest: "css/site.css" } }],
-        ["GET/files/tok123/", { ep: "linkedPreview", params: { token: "tok123", rest: "" } }]
       ]],
       ["Should not match (404)", routes, [
         ["GET/nope", null],
@@ -99,7 +137,6 @@
         ["GET/api/cubes/my-cube/unknown", null],
         [`GET/api/cubes/my-cube/files/${SHA}/extra`, null],
         ["GET/api//cubes", null, "empty segment"],
-        ["GET/sites/hello", null, "no trailing slash: 404 today", true]
       ]],
       ["Static vs :param at the same level", priorityRoutes, [
         ["GET/a/list", { ep: "listA", params: {} }, "static wins"],
