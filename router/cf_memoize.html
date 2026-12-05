@@ -1,0 +1,87 @@
+<script id="worker" type="module">
+  import { makeRouter } from "../router.js";
+
+  const MemoizeTtl = (fn, ttl = 300_000, maxEntries = 1000) => {
+    const cache = new Map();
+    return (key, ...rest) => {
+      const entry = cache.get(key);
+      if (entry && entry.expires > Date.now()) return entry.value;
+      if (entry) cache.delete(key);
+      const store = value => {
+        if (!cache.has(key) && cache.size >= maxEntries) cache.delete(cache.keys().next().value);
+        cache.set(key, { value, expires: Date.now() + ttl });
+        return value;
+      };
+      const res = fn(key, ...rest);
+      return typeof res?.then === "function" ? res.then(store) : store(res);
+    };
+  };
+
+  const getCookie = (req, name) => req.headers.get("Cookie")?.split(";")
+    .map(c => c.trim().split("=")).findLast(([k]) => k === name)?.[1];
+  const sessionToUser = MemoizeTtl((token, sessions) => sessions.get(token));
+
+  const Public = next => next;
+  const Auth = next => async arg => {
+    const token = getCookie(arg.req, "__Session__");
+    const user = token && await sessionToUser(token, arg.env.SESSIONS);
+    if (!user) throw new Error("Unauthorized");
+    arg.state.user = user;
+    return next(arg);
+  };
+
+  const hello = () => new Response("Hello Cloudflare!");
+  const secret = ({ state }) => new Response(`Top secret for ${state.user}`);
+
+  const poisonEnv = new Proxy({}, { get() { throw new Error("Endpoints must read resources from state, not env."); } });
+  const cfEndPointGate = fn => arg => fn({ ...arg, env: poisonEnv, state: Object.freeze(arg.state) });
+
+  const routingTable = {
+    "GET/hello": [Public, hello],
+    "GET/secret": [Auth, secret],
+  };
+  for (const row of Object.values(routingTable))
+    row.splice(-1, 0, cfEndPointGate);
+  const router = makeRouter(routingTable, [Public, Auth]);
+
+  export default window.worker = { // drop "window.worker =", it is just for browser testing
+    async fetch(req, env, ctx) {
+      Object.defineProperty(req, "url", { value: new URL(req.url) });
+      const endPoint = router.match(req.method + req.url.pathname);
+      if (!endPoint) return new Response("Not found", { status: 404 });
+      try { return await endPoint.func({ req, env, ctx, state: endPoint.params }); }
+      catch (e) { console.error(e); return new Response("Error", { status: 500 }); }
+    }
+  };
+</script>
+
+<h2>Cloudflare Router Memoize Example</h2>
+<p>Minimal Worker extracted from <code>cf_auth.html</code> where <code>Auth</code> memoizes an async session lookup with
+  <code>MemoizeTtl</code>.</p>
+<pre>
+  <script>document.currentScript.replaceWith(document.getElementById("worker").textContent)</script>
+</pre>
+
+<script type="module">
+  const makeReq = (path, headers) => Object.defineProperty(new Request("https://hello.workers.dev" + path), "headers", { value: new Headers(headers) });
+  let lookups = 0;
+  const env = {
+    SESSIONS: { async get(token) { lookups++; return token === "secret" ? "Ada" : null; } },
+  };
+  const ctx = { waitUntil() { } };
+
+  for (const [req, status, expected, expectedLookups] of [
+    [makeReq("/hello"), 200, "Hello Cloudflare!", 0],
+    [makeReq("/secret"), 500, "Error", 0],
+    [makeReq("/secret", { Cookie: "__Session__=secret" }), 200, "Top secret for Ada", 1],
+    [makeReq("/secret", { Cookie: "__Session__=secret" }), 200, "Top secret for Ada", 1],
+    [makeReq("/secret", { Cookie: "__Session__=invalid" }), 500, "Error", 2],
+    [makeReq("/secret", { Cookie: "__Session__=invalid" }), 500, "Error", 2],
+  ]) {
+    const res = await window.worker.fetch(req, env, ctx);
+    const body = await res.text();
+    const ok = res.status === status && body === expected && lookups === expectedLookups;
+    console.log(`${ok ? "PASS" : "FAIL"} ${req.method} ${req.url.pathname} -> ${res.status} ${body} (lookups=${lookups})`);
+    if (!ok) console.error(`Expected ${status} ${JSON.stringify(expected)} lookups=${expectedLookups}, got ${res.status} ${JSON.stringify(body)} lookups=${lookups}`);
+  }
+</script>
