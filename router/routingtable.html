@@ -12,51 +12,43 @@
   <script type="module">
     import { makeRouter } from "../router.js";
 
-    // ---- stub wrappers and endpoints -------------------------------------------
-    // Only the paths are tested here. Wrappers just pass through; every endpoint
-    // returns its own name, so calling the matched func tells us which one matched.
-    const named = (name, fn) => Object.defineProperty(fn, "name", { value: name });
-    const ep = name => named(name, () => name);
-    const Public = named("Public", next => next);
-    const Session = named("Session", next => args => next(args));
-    const FileLink = named("FileLink", next => args => next(args));
-    const AUTHS = [Public, FileLink, Session];
+    const Public = next => next;
+    const endPoint = () => "endpoint";
 
     // ---- the same paths as the routing table in index.js -----------------------
     const routes = {
-      "GET/auth/login": [Public, ep("login")],
-      "GET/auth/callback": [Public, ep("callback")],
-      "GET/auth/logout": [Public, ep("logout")],
-      "GET/sites/:name/*": [Public, ep("site")],
+      "GET/auth/login": [Public, endPoint],
+      "GET/auth/callback": [Public, endPoint],
+      "GET/auth/logout": [Public, endPoint],
+      "GET/sites/:name/*": [Public, endPoint],
 
-      "GET/files/:token": [FileLink, ep("sendLinkedFile")],
-      "GET/files/:token/*": [FileLink, ep("linkedPreview")],
+      "GET/files/:token": [Public, endPoint],
+      "GET/files/:token/*": [Public, endPoint],
 
-      "GET/auth/checkLogin": [Session, ep("checkLogin")],
-      "GET/api/cubes": [Session, ep("listCubes")],
-      "POST/api/cubes": [Session, ep("createCube")],
-      "GET/api/cubes/:name": [Session, ep("readCube")],
-      "GET/api/cubes/:name/versions": [Session, ep("listVersions")],
-      "POST/api/cubes/:name/save": [Session, ep("saveCube")],
-      "POST/api/cubes/:name/share": [Session, ep("shareCube")],
-      "POST/api/cubes/:name/publish": [Session, ep("publishCube")],
-      "DELETE/api/cubes/:name/publish": [Session, ep("unpublishCube")],
-      "GET/api/cubes/:name/files": [Session, ep("listCubeFiles")],
-      "GET/api/cubes/:name/files/:sha": [Session, ep("sendFile")],
-      "PUT/api/cubes/:name/files/:sha": [Session, ep("uploadFile")],
-      "POST/api/cubes/:name/files/:sha/link": [Session, ep("createLink")],
-      "GET/preview/:name/*": [Session, ep("preview")],
-      "POST/llm/openrouter": [Session, ep("openrouter")],
-      "POST/llm/gemini": [Session, ep("gemini")]
+      "GET/auth/checkLogin": [Public, endPoint],
+      "GET/api/cubes": [Public, endPoint],
+      "POST/api/cubes": [Public, endPoint],
+      "GET/api/cubes/:name": [Public, endPoint],
+      "GET/api/cubes/:name/versions": [Public, endPoint],
+      "POST/api/cubes/:name/save": [Public, endPoint],
+      "POST/api/cubes/:name/share": [Public, endPoint],
+      "POST/api/cubes/:name/publish": [Public, endPoint],
+      "DELETE/api/cubes/:name/publish": [Public, endPoint],
+      "GET/api/cubes/:name/files": [Public, endPoint],
+      "GET/api/cubes/:name/files/:sha": [Public, endPoint],
+      "PUT/api/cubes/:name/files/:sha": [Public, endPoint],
+      "POST/api/cubes/:name/files/:sha/link": [Public, endPoint],
+      "GET/preview/:name/*": [Public, endPoint],
+      "POST/llm/openrouter": [Public, endPoint],
+      "POST/llm/gemini": [Public, endPoint],
+
+      "GET/a/list": [Public, endPoint],
+      "GET/a/list/:x/z": [Public, endPoint],
+      "GET/a/:id": [Public, endPoint],
+      "GET/a/:id/y": [Public, endPoint],
     };
-
-    // small extra table: a static segment and a :param at the same level
-    const priorityRoutes = {
-      "GET/a/list": [Public, ep("listA")],
-      "GET/a/list/:x/z": [Public, ep("listZ")],
-      "GET/a/:id": [Public, ep("getA")],
-      "GET/a/:id/y": [Public, ep("getY")]
-    };
+    const router = makeRouter(routes, [Public]);
+    debugger
 
     const SHA = "a".repeat(64);
 
