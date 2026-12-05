@@ -4,89 +4,10 @@
 <head>
   <meta charset="utf-8">
   <title>router.js path tests</title>
-  <style>
-    body {
-      font: 14px/1.4 system-ui, sans-serif;
-      margin: 24px;
-      color: #1a1a1a;
-    }
-
-    h1 {
-      font-size: 20px;
-      margin: 0 0 4px;
-    }
-
-    #summary {
-      margin: 0 0 16px;
-      font-weight: 600;
-    }
-
-    table {
-      border-collapse: collapse;
-      width: 100%;
-    }
-
-    th,
-    td {
-      text-align: left;
-      padding: 4px 8px;
-      border-bottom: 1px solid #e5e5e5;
-      vertical-align: top;
-    }
-
-    th {
-      background: #f5f5f5;
-    }
-
-    tr.group td {
-      background: #fafafa;
-      font-weight: 600;
-      padding-top: 14px;
-    }
-
-    code {
-      font: 12px ui-monospace, monospace;
-      white-space: pre-wrap;
-    }
-
-    .pass {
-      color: #0a7d32;
-      font-weight: 600;
-    }
-
-    .fail {
-      color: #c62828;
-      font-weight: 600;
-    }
-
-    .decide {
-      color: #a15c00;
-      font-weight: 600;
-    }
-
-    .note {
-      color: #666;
-      font-size: 12px;
-    }
-  </style>
 </head>
 
 <body>
-  <h1>router.js path tests</h1>
-  <p class="note">Open through a local server (for example <code>npx serve</code>), not by double-clicking: browsers
-    block module imports from file://. The page imports the real <code>./router.js</code>.</p>
-  <p id="summary">Running…</p>
-  <table>
-    <thead>
-      <tr>
-        <th>Request / route table</th>
-        <th>Expected</th>
-        <th>Got</th>
-        <th></th>
-      </tr>
-    </thead>
-    <tbody id="out"></tbody>
-  </table>
+  <pre id="out"></pre>
 
   <script type="module">
     import { makeRouter } from "../router.js";
@@ -141,7 +62,7 @@
 
     // ---- match cases -----------------------------------------------------------
     // expect: { ep, params } for a match, null for "no match" (404).
-    // decide: true = shows current behavior, needs a decision, not counted as pass/fail.
+    // decide: true = provisional expectation, excluded from pass/fail counts.
     const matchGroups = [
       ["Static routes", routes, [
         ["GET/auth/login", { ep: "login", params: {} }],
@@ -234,12 +155,12 @@
         rows.push({ group: title });
         let router;
         try { router = makeRouter(table, AUTHS); }
-        catch (e) { rows.push({ name: "build router", expected: "builds", got: e.message, status: "fail" }); continue; }
+        catch (e) { rows.push({ name: `Build router for ${title}`, expected: "builds", got: e.message, ok: false, status: "fail" }); continue; }
         for (const [path, expected, note, decide] of cases) {
           const got = runMatch(router, path);
           const ok = same(got, expected);
           rows.push({
-            name: path, expected: show(expected), got: show(got), note,
+            name: path, expected: show(expected), got: show(got), note, ok,
             status: decide ? "decide" : ok ? "pass" : "fail"
           });
         }
@@ -248,7 +169,8 @@
       for (const [name, table, msg] of definitionCases) {
         let got;
         try { makeRouter(table, AUTHS); got = "no error"; } catch (e) { got = e.message; }
-        rows.push({ name, expected: `throws: …${msg}…`, got, status: got.includes(msg) ? "pass" : "fail" });
+        const ok = got.includes(msg);
+        rows.push({ name, expected: `throws: …${msg}…`, got, ok, status: ok ? "pass" : "fail" });
       }
       return rows;
     }
@@ -256,18 +178,12 @@
     // ---- render ----------------------------------------------------------------
     if (typeof document !== "undefined") {
       const rows = runAll();
-      const esc = s => String(s).replace(/[&<>]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" })[c]);
-      document.getElementById("out").innerHTML = rows.map(r => r.group
-        ? `<tr class="group"><td colspan="4">${esc(r.group)}</td></tr>`
-        : `<tr><td><code>${esc(r.name)}</code>${r.note ? `<div class="note">${esc(r.note)}</div>` : ""}</td>
-        <td><code>${esc(r.expected)}</code></td><td><code>${esc(r.got)}</code></td>
-        <td class="${r.status}">${r.status.toUpperCase()}</td></tr>`).join("");
+      const differences = rows.filter(r => r.ok === false);
+      document.getElementById("out").textContent = differences.map(({ name, expected, got }) =>
+        `${name}\n├─ expected  ${expected}\n└─ actual    ${got}`
+      ).join("\n\n") || "ok";
       const count = s => rows.filter(r => r.status === s).length;
-      const fails = count("fail");
-      const summary = document.getElementById("summary");
-      summary.textContent = `${count("pass")} passed, ${fails} failed, ${count("decide")} need a decision`;
-      summary.className = fails ? "fail" : "pass";
-      window.testResult = { pass: count("pass"), fail: fails, decide: count("decide"), rows };
+      window.testResult = { pass: count("pass"), fail: count("fail"), decide: count("decide"), rows };
     }
   </script>
 </body>
