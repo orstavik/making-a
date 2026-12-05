@@ -13,9 +13,8 @@ function matchPath(tree, segs, i) {
 
 function makeParams(names, segs) {
   const params = Object.create(null);
-  for (let i = 0; i < names.length; i++)
-    if (names[i])
-      params[i] = params[names[i]] = segs[i];
+  for (let name in names)
+    params[name] = name === "*" ? segs.slice(names[name]) : segs[names[name]];
   return params;
 }
 
@@ -27,21 +26,28 @@ class Router {
   constructor(routingTable, roles) {
     for (let [pathRaw, row] of Object.entries(routingTable)) {
       const func = Router.reduceFunc(row, roles);
-      if (/^\/|\/$|\/\/|(^|\/):(\/|$)|\*(?!$)/.test(pathRaw))
-        throw new Error(`Path cannot start or end with "/", or contain "/:/" or "*": ${pathRaw}`);
       const segsRaw = pathRaw.split("/");
-      const segs = segsRaw.map(s => s[0] === ":" ? ":param" : s);
-      const path = segs.join("/");
-      if (pathRaw === path && !path.endsWith("*")) {
-        this.#flat[path] = { func, names: [] };
+      let last = segsRaw.length - 1;
+      const names = {};
+      const segs = segsRaw.map((s, i) => {
+        if (!s)
+          throw new Error(`Empty path segment in "${pathRaw}".`);
+        if (i === last && s === "*")
+          return (names["*"] = i, "*");
+        if (s[0] === ":" && s.length > 1)
+          return (names[s.slice(1)] = i), ":param";
+        if (s.includes("*") || s.includes(":"))
+          throw new Error(`Path segment cannot contain "*" or ":" in "${pathRaw}": "/${s}/"`);
+        return s;
+      });
+      if (Object.keys(names).length === 0) {
+        this.#flat[pathRaw] = { func, names: {} };
         continue;
       }
-      const names = segsRaw.map(s => s[0] === ":" ? s.slice(1) : null);
-      while (names.length && names.at(-1) == null) names.pop();
       const treeNode = segs.reduce((tree, seg) => tree[seg] ??= Object.create(null), this.#tree);
       if (ENDPOINT in treeNode)
         throw new Error(`Router duality: ${pathRaw} vs ${treeNode[ENDPOINT].pathRaw}`);
-      this.#flatTree[path] = treeNode[ENDPOINT] = { func, names, path, pathRaw };
+      treeNode[ENDPOINT] = { func, names, pathRaw };
     }
   }
 
@@ -58,7 +64,7 @@ class Router {
     const segs = path.split("/");
     const ep = matchPath(this.#tree, segs, 0);
     if (ep)
-      return { func: ep.func, params: makeParams(ep.names, segs) };
+      return { ...ep, params: makeParams(ep.names, segs) };
   }
 
   /**
@@ -74,15 +80,14 @@ class Router {
 
   static reduceFunc(funcs, roles) {
     const endPoint = funcs.at(-1);
-    let name = ROLES.EndPoint + endPoint.name;
+    // let name = ROLES.EndPoint + endPoint.name;
     return funcs.slice(0, -1).reduceRight((inner, decorator) => {
       let wrapped = decorator(inner);
       if (typeof wrapped !== "function")
         throw new Error(`Routing decorator "${decorator.name}" must return a function.`);
       if (wrapped === inner)
-        wrapped = (...args) => inner(...args);
-      name = roles.get(decorator) + decorator.name + name;
-      return Object.defineProperty(wrapped, "name", { value: name });
+        return inner;
+      return Object.defineProperty(wrapped, "name", { value: roles.get(decorator) + decorator.name });
     }, endPoint);
   }
 }
@@ -113,7 +118,7 @@ function checkRoutingTable(routingTableOg, AUTHS) {
     if (publicAuth !== -1 && firstAuth !== lastAuth)
       throw new Error(`Routing table "${path}" [${publicAuth}]. Public auth ("${Public.name}") is mixed with other auth wrappers.`);
     for (let i = 0; i < row.length; i++) {
-      if(row.indexOf(row[i]) !== i)
+      if (row.indexOf(row[i]) !== i)
         throw new Error(`Routing table "${path}" [${i}]. "${row[i].name}" is used multiple times.`);
       const type = i < firstAuth ? ROLES.PreAuth : i <= lastAuth ? ROLES.Auth : i < end ? ROLES.PostAuth : ROLES.EndPoint;
       const role = roles.get(row[i]);

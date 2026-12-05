@@ -96,22 +96,21 @@
     };
     const router = makeRouter(routes, [Public]);
 
-    // const SHA = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789";
     const successfulTests = {
       //path: [functionName, paramsObj]
       "GET/auth/login": ["auth", {}],
       "GET/auth/callback": ["callback", {}],
       "GET/auth/logout": ["logout", {}],
-      "GET/sites/hello/images/logo.png": ["site", { name: "hello", rest: "images/logo.png" }],
-      "GET/sites/hello/index.html": ["site", { name: "hello", rest: "index.html" }],
-      "GET/sites/hello/": ["site", { name: "hello", rest: "" }],
-      "GET/sites/hello/a/b/c/d.js": ["site", { name: "hello", rest: "a/b/c/d.js" }],
-      "GET/sites/hello/a%20b.png": ["site", { name: "hello", rest: "a%20b.png" }],
-      "GET/sites/hello/a//b.png": ["site", { name: "hello", rest: "a//b.png" }],
+      "GET/sites/hello/images/logo.png": ["site", { name: "hello", "*": ["images", "logo.png"] }],
+      "GET/sites/hello/index.html": ["site", { name: "hello", "*": ["index.html"] }],
+      "GET/sites/hello/": ["site", { name: "hello", "*": [""] }],
+      "GET/sites/hello/a/b/c/d.js": ["site", { name: "hello", "*": ["a", "b", "c", "d.js"] }],
+      "GET/sites/hello/a%20b.png": ["site", { name: "hello", "*": ["a%20b.png"] }],
+      "GET/sites/hello/a//b.png": ["site", { name: "hello", "*": ["a", "", "b.png"] }],
 
       "GET/files/tok123": ["file", { token: "tok123" }],
-      "GET/files/tok123/css/site.css": ["file", { token: "tok123", rest: "css/site.css" }],
-      "GET/files/tok123/": ["file", { token: "tok123", rest: "" }],
+      "GET/files/tok123/css/site.css": ["file", { token: "tok123", "*": ["css", "site.css"] }],
+      "GET/files/tok123/": ["file", { token: "tok123", "*": [""] }],
 
       "GET/api/cubes": ["listCubes", {}],
       "POST/api/cubes": ["createCube", {}],
@@ -122,11 +121,8 @@
       "POST/api/cubes/my-cube/publish": ["publishCube", { name: "my-cube" }],
       "DELETE/api/cubes/my-cube/publish": ["unpublishCube", { name: "my-cube" }],
       "GET/api/cubes/my-cube/files": ["listCubeFiles", { name: "my-cube" }],
-      // [`GET/api/cubes/my-cube/files/${SHA}`]: ["sendFile", { name: "my-cube", sha: SHA }],
-      // [`PUT/api/cubes/my-cube/files/${SHA}`]: ["uploadFile", { name: "my-cube", sha: SHA }],
-      // [`POST/api/cubes/my-cube/files/${SHA}/link`]: ["linkFile", { name: "my-cube", sha: SHA }],
-      "GET/preview/my-cube/assets/app.js": ["preview", { name: "my-cube", rest: "assets/app.js" }],
-      "GET/preview/my-cube/": ["preview", { name: "my-cube", rest: "" }],
+      "GET/preview/my-cube/assets/app.js": ["preview", { name: "my-cube", "*": ["assets", "app.js"] }],
+      "GET/preview/my-cube/": ["preview", { name: "my-cube", "*": [""] }],
       "POST/llm/openrouter": ["openrouter", {}],
       "POST/llm/gemini": ["gemini", {}],
       "GET/a/list": ["listA", {}],
