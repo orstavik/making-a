@@ -40,10 +40,8 @@ class Router {
           throw new Error(`Path segment cannot contain "*" or ":" in "${pathRaw}": "/${s}/"`);
         return s;
       });
-      if (Object.keys(names).length === 0) {
+      if (Object.keys(names).length === 0)
         this.#flat[pathRaw] = { func, names: {} };
-        continue;
-      }
       const treeNode = segs.reduce((tree, seg) => tree[seg] ??= Object.create(null), this.#tree);
       if (ENDPOINT in treeNode)
         throw new Error(`Router duality: ${pathRaw} vs ${treeNode[ENDPOINT].pathRaw}`);

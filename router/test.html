@@ -70,6 +70,7 @@
       "GET/a/list/:x/z": [Public, function listXZ() { }],
       "GET/a/:id": [Public, function getA() { }],
       "GET/a/:id/y": [Public, function getAY() { }],
+      "GET/a/b": [Public, function getB() { }],
     };
     const router = makeRouter(routes, [Public]);
 
@@ -96,6 +97,7 @@
       "GET/a/list/q/z": ["listXZ", { x: "q" }],
       "GET/a/42": ["getA", { id: "42" }],
       "GET/a/42/y": ["getAY", { id: "42" }],
+      "GET/a/b": ["getB", {}],
     };
 
     const failedTests = {
