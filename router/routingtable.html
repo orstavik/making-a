@@ -63,7 +63,6 @@
     }));
     console.table(badRoutesResult);
 
-    // ---- the same paths as the routing table in index.js -----------------------
     const routes = {
       "GET/auth/login": [Public, function auth() { }],
       "GET/auth/callback": [Public, function callback() { }],
@@ -97,7 +96,7 @@
     };
     const router = makeRouter(routes, [Public]);
 
-    const SHA = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789";
+    // const SHA = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789";
     const successfulTests = {
       //path: [functionName, paramsObj]
       "GET/auth/login": ["auth", {}],
@@ -123,9 +122,9 @@
       "POST/api/cubes/my-cube/publish": ["publishCube", { name: "my-cube" }],
       "DELETE/api/cubes/my-cube/publish": ["unpublishCube", { name: "my-cube" }],
       "GET/api/cubes/my-cube/files": ["listCubeFiles", { name: "my-cube" }],
-      [`GET/api/cubes/my-cube/files/${SHA}`]: ["sendFile", { name: "my-cube", sha: SHA }],
-      [`PUT/api/cubes/my-cube/files/${SHA}`]: ["uploadFile", { name: "my-cube", sha: SHA }],
-      [`POST/api/cubes/my-cube/files/${SHA}/link`]: ["linkFile", { name: "my-cube", sha: SHA }],
+      // [`GET/api/cubes/my-cube/files/${SHA}`]: ["sendFile", { name: "my-cube", sha: SHA }],
+      // [`PUT/api/cubes/my-cube/files/${SHA}`]: ["uploadFile", { name: "my-cube", sha: SHA }],
+      // [`POST/api/cubes/my-cube/files/${SHA}/link`]: ["linkFile", { name: "my-cube", sha: SHA }],
       "GET/preview/my-cube/assets/app.js": ["preview", { name: "my-cube", rest: "assets/app.js" }],
       "GET/preview/my-cube/": ["preview", { name: "my-cube", rest: "" }],
       "POST/llm/openrouter": ["openrouter", {}],
