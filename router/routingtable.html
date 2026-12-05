@@ -1,0 +1,275 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+  <meta charset="utf-8">
+  <title>router.js path tests</title>
+  <style>
+    body {
+      font: 14px/1.4 system-ui, sans-serif;
+      margin: 24px;
+      color: #1a1a1a;
+    }
+
+    h1 {
+      font-size: 20px;
+      margin: 0 0 4px;
+    }
+
+    #summary {
+      margin: 0 0 16px;
+      font-weight: 600;
+    }
+
+    table {
+      border-collapse: collapse;
+      width: 100%;
+    }
+
+    th,
+    td {
+      text-align: left;
+      padding: 4px 8px;
+      border-bottom: 1px solid #e5e5e5;
+      vertical-align: top;
+    }
+
+    th {
+      background: #f5f5f5;
+    }
+
+    tr.group td {
+      background: #fafafa;
+      font-weight: 600;
+      padding-top: 14px;
+    }
+
+    code {
+      font: 12px ui-monospace, monospace;
+      white-space: pre-wrap;
+    }
+
+    .pass {
+      color: #0a7d32;
+      font-weight: 600;
+    }
+
+    .fail {
+      color: #c62828;
+      font-weight: 600;
+    }
+
+    .decide {
+      color: #a15c00;
+      font-weight: 600;
+    }
+
+    .note {
+      color: #666;
+      font-size: 12px;
+    }
+  </style>
+</head>
+
+<body>
+  <h1>router.js path tests</h1>
+  <p class="note">Open through a local server (for example <code>npx serve</code>), not by double-clicking: browsers
+    block module imports from file://. The page imports the real <code>./router.js</code>.</p>
+  <p id="summary">Running…</p>
+  <table>
+    <thead>
+      <tr>
+        <th>Request / route table</th>
+        <th>Expected</th>
+        <th>Got</th>
+        <th></th>
+      </tr>
+    </thead>
+    <tbody id="out"></tbody>
+  </table>
+
+  <script type="module">
+    import { makeRouter } from "../router.js";
+
+    // ---- stub wrappers and endpoints -------------------------------------------
+    // Only the paths are tested here. Wrappers just pass through; every endpoint
+    // returns its own name, so calling the matched func tells us which one matched.
+    const named = (name, fn) => Object.defineProperty(fn, "name", { value: name });
+    const ep = name => named(name, () => name);
+    const Public = named("Public", next => next);
+    const Session = named("Session", next => args => next(args));
+    const FileLink = named("FileLink", next => args => next(args));
+    const AUTHS = [Public, FileLink, Session];
+
+    // ---- the same paths as the routing table in index.js -----------------------
+    const routes = {
+      "GET/auth/login": [Public, ep("login")],
+      "GET/auth/callback": [Public, ep("callback")],
+      "GET/auth/logout": [Public, ep("logout")],
+      "GET/sites/:name/*": [Public, ep("site")],
+
+      "GET/files/:token": [FileLink, ep("sendLinkedFile")],
+      "GET/files/:token/*": [FileLink, ep("linkedPreview")],
+
+      "GET/auth/checkLogin": [Session, ep("checkLogin")],
+      "GET/api/cubes": [Session, ep("listCubes")],
+      "POST/api/cubes": [Session, ep("createCube")],
+      "GET/api/cubes/:name": [Session, ep("readCube")],
+      "GET/api/cubes/:name/versions": [Session, ep("listVersions")],
+      "POST/api/cubes/:name/save": [Session, ep("saveCube")],
+      "POST/api/cubes/:name/share": [Session, ep("shareCube")],
+      "POST/api/cubes/:name/publish": [Session, ep("publishCube")],
+      "DELETE/api/cubes/:name/publish": [Session, ep("unpublishCube")],
+      "GET/api/cubes/:name/files": [Session, ep("listCubeFiles")],
+      "GET/api/cubes/:name/files/:sha": [Session, ep("sendFile")],
+      "PUT/api/cubes/:name/files/:sha": [Session, ep("uploadFile")],
+      "POST/api/cubes/:name/files/:sha/link": [Session, ep("createLink")],
+      "GET/preview/:name/*": [Session, ep("preview")],
+      "POST/llm/openrouter": [Session, ep("openrouter")],
+      "POST/llm/gemini": [Session, ep("gemini")]
+    };
+
+    // small extra table: a static segment and a :param at the same level
+    const priorityRoutes = {
+      "GET/a/list": [Public, ep("listA")],
+      "GET/a/list/:x/z": [Public, ep("listZ")],
+      "GET/a/:id": [Public, ep("getA")],
+      "GET/a/:id/y": [Public, ep("getY")]
+    };
+
+    const SHA = "a".repeat(64);
+
+    // ---- match cases -----------------------------------------------------------
+    // expect: { ep, params } for a match, null for "no match" (404).
+    // decide: true = shows current behavior, needs a decision, not counted as pass/fail.
+    const matchGroups = [
+      ["Static routes", routes, [
+        ["GET/auth/login", { ep: "login", params: {} }],
+        ["GET/auth/callback", { ep: "callback", params: {} }],
+        ["GET/auth/logout", { ep: "logout", params: {} }],
+        ["GET/auth/checkLogin", { ep: "checkLogin", params: {} }],
+        ["GET/api/cubes", { ep: "listCubes", params: {} }],
+        ["POST/api/cubes", { ep: "createCube", params: {} }],
+        ["POST/llm/openrouter", { ep: "openrouter", params: {} }],
+        ["POST/llm/gemini", { ep: "gemini", params: {} }]
+      ]],
+      [":param routes", routes, [
+        ["GET/api/cubes/my-cube", { ep: "readCube", params: { name: "my-cube" } }],
+        ["GET/api/cubes/my-cube/versions", { ep: "listVersions", params: { name: "my-cube" } }],
+        ["POST/api/cubes/my-cube/save", { ep: "saveCube", params: { name: "my-cube" } }],
+        ["POST/api/cubes/my-cube/share", { ep: "shareCube", params: { name: "my-cube" } }],
+        ["POST/api/cubes/my-cube/publish", { ep: "publishCube", params: { name: "my-cube" } }],
+        ["DELETE/api/cubes/my-cube/publish", { ep: "unpublishCube", params: { name: "my-cube" } }],
+        ["GET/api/cubes/my-cube/files", { ep: "listCubeFiles", params: { name: "my-cube" } }],
+        [`GET/api/cubes/my-cube/files/${SHA}`, { ep: "sendFile", params: { name: "my-cube", sha: SHA } }],
+        [`PUT/api/cubes/my-cube/files/${SHA}`, { ep: "uploadFile", params: { name: "my-cube", sha: SHA } }],
+        [`POST/api/cubes/my-cube/files/${SHA}/link`, { ep: "createLink", params: { name: "my-cube", sha: SHA } }],
+        ["GET/files/tok123", { ep: "sendLinkedFile", params: { token: "tok123" } }]
+      ]],
+      ["* routes: params.rest must hold the file path", routes, [
+        ["GET/sites/hello/images/logo.png", { ep: "site", params: { name: "hello", rest: "images/logo.png" } }],
+        ["GET/sites/hello/index.html", { ep: "site", params: { name: "hello", rest: "index.html" } }],
+        ["GET/sites/hello/", { ep: "site", params: { name: "hello", rest: "" } }],
+        ["GET/sites/hello/a/b/c/d.js", { ep: "site", params: { name: "hello", rest: "a/b/c/d.js" } }],
+        ["GET/sites/hello/a%20b.png", { ep: "site", params: { name: "hello", rest: "a%20b.png" } }, "stays encoded; index.js decodes it"],
+        ["GET/sites/hello/a//b.png", { ep: "site", params: { name: "hello", rest: "a//b.png" } }],
+        ["GET/preview/my-cube/assets/app.js", { ep: "preview", params: { name: "my-cube", rest: "assets/app.js" } }],
+        ["GET/preview/my-cube/", { ep: "preview", params: { name: "my-cube", rest: "" } }],
+        ["GET/files/tok123/css/site.css", { ep: "linkedPreview", params: { token: "tok123", rest: "css/site.css" } }],
+        ["GET/files/tok123/", { ep: "linkedPreview", params: { token: "tok123", rest: "" } }]
+      ]],
+      ["Should not match (404)", routes, [
+        ["GET/nope", null],
+        ["PUT/api/cubes", null, "wrong method"],
+        ["PATCH/api/cubes/my-cube", null, "wrong method"],
+        ["GET/api/cubes/my-cube/save", null, "save is POST only"],
+        ["GET/api/cubes/my-cube/unknown", null],
+        [`GET/api/cubes/my-cube/files/${SHA}/extra`, null],
+        ["GET/api//cubes", null, "empty segment"],
+        ["GET/sites/hello", null, "no trailing slash: 404 today", true]
+      ]],
+      ["Static vs :param at the same level", priorityRoutes, [
+        ["GET/a/list", { ep: "listA", params: {} }, "static wins"],
+        ["GET/a/42", { ep: "getA", params: { id: "42" } }],
+        ["GET/a/list/q/z", { ep: "listZ", params: { x: "q" } }],
+        ["GET/a/list/y", { ep: "getY", params: { id: "list" } }, "the a/list/… branch is a dead end here, so it must fall back to a/:id/y"]
+      ]],
+      ["Request paths the router throws on (index.js turns these into 500)", routes, [
+        ["GET/sites/hello/a:b.png", "throws", "':' is legal in a URL path. 500 or 404?", true],
+        ["GET/sites/hello/*", "throws", "'*' at the end. 500 or 404?", true]
+      ]]
+    ];
+
+    // ---- route-definition cases (makeRouter must refuse these) -----------------
+    const definitionCases = [
+      ["route starts with /", { "/GET/x": [Public, ep("x")] }, "cannot start or end"],
+      ["route ends with /", { "GET/x/": [Public, ep("x")] }, "cannot start or end"],
+      ["route has //", { "GET//x": [Public, ep("x")] }, "cannot start or end"],
+      ["* not at the end", { "GET/x/*/y": [Public, ep("x")] }, "cannot start or end"],
+      ["empty :param", { "GET/x/:/y": [Public, ep("x")] }, "cannot start or end"],
+      ["two routes collide", { "GET/x/:a": [Public, ep("x")], "GET/x/:b": [Public, ep("y")] }, "Router duality"],
+      ["missing auth", { "GET/x": [ep("x")] }, "Missing authWrapper"],
+      ["missing endpoint", { "GET/x": [Public] }, "Missing endPoint"],
+      ["Public mixed with Session", { "GET/x": [Public, Session, ep("x")] }, "mixed with other auth"],
+      ["unnamed wrapper", { "GET/x": [Public, next => next, ep("x")] }, "named functions"]
+    ];
+
+    // ---- runner ----------------------------------------------------------------
+    const named_ = params => Object.fromEntries(Object.entries(params ?? {}).filter(([k]) => !/^\d+$/.test(k)));
+    const show = v => v === null ? "no match" : typeof v === "string" ? v : JSON.stringify(v);
+    const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+
+    function runMatch(router, path) {
+      try {
+        const m = router.match(path);
+        return m ? { ep: m.func({}), params: named_(m.params) } : null;
+      } catch (e) {
+        return "throws";
+      }
+    }
+
+    export function runAll() {
+      const rows = [];
+      for (const [title, table, cases] of matchGroups) {
+        rows.push({ group: title });
+        let router;
+        try { router = makeRouter(table, AUTHS); }
+        catch (e) { rows.push({ name: "build router", expected: "builds", got: e.message, status: "fail" }); continue; }
+        for (const [path, expected, note, decide] of cases) {
+          const got = runMatch(router, path);
+          const ok = same(got, expected);
+          rows.push({
+            name: path, expected: show(expected), got: show(got), note,
+            status: decide ? "decide" : ok ? "pass" : "fail"
+          });
+        }
+      }
+      rows.push({ group: "Bad route tables (makeRouter must throw)" });
+      for (const [name, table, msg] of definitionCases) {
+        let got;
+        try { makeRouter(table, AUTHS); got = "no error"; } catch (e) { got = e.message; }
+        rows.push({ name, expected: `throws: …${msg}…`, got, status: got.includes(msg) ? "pass" : "fail" });
+      }
+      return rows;
+    }
+
+    // ---- render ----------------------------------------------------------------
+    if (typeof document !== "undefined") {
+      const rows = runAll();
+      const esc = s => String(s).replace(/[&<>]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" })[c]);
+      document.getElementById("out").innerHTML = rows.map(r => r.group
+        ? `<tr class="group"><td colspan="4">${esc(r.group)}</td></tr>`
+        : `<tr><td><code>${esc(r.name)}</code>${r.note ? `<div class="note">${esc(r.note)}</div>` : ""}</td>
+        <td><code>${esc(r.expected)}</code></td><td><code>${esc(r.got)}</code></td>
+        <td class="${r.status}">${r.status.toUpperCase()}</td></tr>`).join("");
+      const count = s => rows.filter(r => r.status === s).length;
+      const fails = count("fail");
+      const summary = document.getElementById("summary");
+      summary.textContent = `${count("pass")} passed, ${fails} failed, ${count("decide")} need a decision`;
+      summary.className = fails ? "fail" : "pass";
+      window.testResult = { pass: count("pass"), fail: fails, decide: count("decide"), rows };
+    }
+  </script>
+</body>
+
+</html>
