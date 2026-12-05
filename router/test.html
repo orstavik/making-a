@@ -1,100 +1,149 @@
-<script id="demo" type="module">
-  import { makeRouter } from "../router.js";
+<!DOCTYPE html>
+<html lang="en">
 
-  const Main = next => async arg => {
-    try { return await next(arg); }
-    catch (e) { console.error(e); return new Response("Error", { status: 500 }); }
-  };
-  const SameSite = next => arg => {
-    if (arg.req.headers.get("Origin") !== new URL(arg.req.url).origin) throw new Error("Cross-site");
-    return next(arg);
-  };
-  const Public = next => next;
-  const Auth = next => arg => {
-    const user = arg.env.users[arg.req.headers.get("Authorization")];
-    if (!user) throw new Error("Unauthorized");
-    arg.state.user = user;
-    return next(arg);
-  };
-  const ReadAccess = next => arg => {
-    if (!arg.env.readable.includes(arg.state.id)) throw new Error("Forbidden");
-    return next(arg);
-  };
+<body>
+  <pre id="out"></pre>
 
-  const a = () => new Response("a");
-  const b = ({ state }) => new Response(`b:${state.user}`);
-  const c = ({ state }) => new Response(`c:${state.user}:${state.id}`);
+  <script id=test type="module">
+    import { makeRouter } from "../router.js";
 
-  const AUTHS = [Public, Auth];
-  const router = makeRouter({
-    "GET/*":          [Main, Public, a],
-    "GET/admin/*":    [Main, Auth, b],
-    "POST/admin/:id": [Main, SameSite, Auth, ReadAccess, c],
-  }, AUTHS);
+    const Public = next => next;
+    const Auth1 = next => next;
+    const Auth2 = next => next;
+    const notAuth = next => next;
+    const notDecorator = next => "this is not a function";
+    const endPoint = () => "endpoint";
+    const AUTHS = [Public, Auth1, Auth2];
 
-  async function onFetch(req, env, ctx) {
-    const ep = router.match(req.method + new URL(req.url).pathname);
-    if (!ep) return new Response("Not found", { status: 404 });
-    return ep.func({ req, env, ctx, state: ep.params });
-  }
-  Object.assign(window, { Main, SameSite, Public, Auth, ReadAccess, a, b, AUTHS, router, onFetch });
-</script>
+    const badRoutes = {
+      IllegalRoute1: { "GET/": [Public, endPoint] },
+      IllegalRoute2: { "GET/x//y": [Public, endPoint] },
+      IllegalRoute3: { "GET/x/*/y": [Public, endPoint] },
+      IllegalRoute4: { "GET/x/:/y": [Public, endPoint] },
+      IllegalDecorator1: { "GET/a": [endPoint] },
+      IllegalDecorator2: { "GET/a": [Public] },
+      IllegalDecorator3: { "GET/a": [endPoint, Public] },
+      IllegalDecorator4: { "GET/a": [notAuth, Public, notAuth] },
+      IllegalDecorator5: { "GET/a": [Public, notDecorator, endPoint] },
+      IllegalRoutes1: {
+        "GET/x/:a": [Public, endPoint],
+        "GET/x/:b": [Public, endPoint],
+      },
+      IllegalDecorators1: {
+        "GET/a": [notAuth, Public, endPoint],
+        "GET/b": [Public, notAuth, endPoint],
+      },
+      IllegalDecorators2: {
+        "GET/a": [Public, notAuth, endPoint],
+        "GET/b": [notAuth, Public, endPoint],
+      },
+      IllegalDecorators3: {
+        "GET/a": [Public, notAuth],
+        "GET/b": [notAuth, Public, endPoint],
+      },
+      IllegalDecorators4: {
+        "GET/a": [Public, notAuth, endPoint],
+        "GET/b": [Public, notAuth],
+      },
+      IllegalDecorator: { "GET/a": [Public, notDecorator, endPoint] },
+    };
 
-<h2>Router Test</h2>
-<pre>
-  <script>document.currentScript.replaceWith(document.getElementById("demo").textContent)</script>
-</pre>
+    const routes = {
+      "GET/auth/login": [Public, function auth() { }],
+      "GET/auth/checkLogin": [Public, function checkLogin() { }],
+      "GET/sites/:name/*": [Public, function site() { }],
 
-<script type="module">
-  import { makeRouter } from "../router.js";
+      "GET/files/:token": [Public, function file() { }],
+      "GET/files/:token/*": [Public, function file() { }],
 
-  const { Main, SameSite, Public, Auth, a, b, AUTHS, router, onFetch } = window;
-  const failures = [];
-  const check = (name, actual, expected) =>
-    actual === expected || failures.push(`${name}: expected ${JSON.stringify(expected)}, got ${JSON.stringify(actual)}`);
-  const checkThrows = (name, table, expected) => {
-    let msg;
-    try { makeRouter(table, AUTHS); } catch (e) { msg = e.message; }
-    check(name, msg, expected);
-  };
+      "GET/api/cubes": [Public, function listCubes() { }],
+      "POST/api/cubes": [Public, function createCube() { }],
+      "GET/api/cubes/:name": [Public, function readCube() { }],
+      "DELETE/api/cubes/:name/publish": [Public, function unpublishCube() { }],
+      "GET/api/cubes/:name/files": [Public, function listCubeFiles() { }],
+      "GET/api/cubes/:name/files/:sha": [Public, function sendFile() { }],
+      "PUT/api/cubes/:name/files/:sha": [Public, function uploadFile() { }],
+      "POST/api/cubes/:name/files/:sha/link": [Public, function linkFile() { }],
+      "GET/preview/:name/*": [Public, function preview() { }],
 
-  for (const [name, table, expected] of [
-    ["unnamed fn", { "GET/x": [Public, () => "x"] }, 'Routing table must contain only named functions : "GET/x" index 1.'],
-    ["missing auth", { "GET/x": [Main, a] }, 'Routing table "GET/x". Missing authWrapper.'],
-    ["missing endpoint", { "GET/x": [Main, Public] }, 'Routing table "GET/x". Missing endPoint.'],
-    ["public mixed", { "GET/x": [Public, Auth, a] }, 'Routing table "GET/x" [0]. Public auth ("Public") is mixed with other auth wrappers.'],
-    ["duplicate fn", { "GET/x": [Auth, Auth, a] }, 'Routing table "GET/x" [1]. "Auth" is used multiple times.'],
-    ["role conflict", { "GET/ok": [SameSite, Public, a], "GET/x": [Public, SameSite, b] }, 'Routing table "GET/x" [1]. "SameSite" is positioned as PostAuth, but already used as PreAuth.'],
-    ["endpoint as wrapper", { "GET/ok": [Public, a], "GET/x": [Public, a, b] }, 'Routing table "GET/x" [1]. "a" is positioned as PostAuth, but already used as EndPoint.'],
-  ]) checkThrows(name, table, expected);
+      "GET/a/list": [Public, function listA() { }],
+      "GET/a/list/:x/z": [Public, function listXZ() { }],
+      "GET/a/:id": [Public, function getA() { }],
+      "GET/a/:id/y": [Public, function getAY() { }],
+    };
+    const router = makeRouter(routes, [Public]);
 
-  const env = { users: { "Bearer secret": "ada" }, readable: ["ok"] };
-  const auth = { Authorization: "Bearer secret" };
-  const origin = { Origin: "https://example.com" };
-  const cases = [
-    ["fallback", "GET", "/", {}, 200, "a"],
-    ["auth sets state.user", "GET", "/admin/x", auth, 200, "b:ada"],
-    ["missing auth throws", "GET", "/admin/x", {}, 500, "Error"],
-    ["post ok", "POST", "/admin/ok", { ...auth, ...origin }, 200, "c:ada:ok"],
-    ["post bad id throws", "POST", "/admin/no", { ...auth, ...origin }, 500, "Error"],
-    ["unknown method", "DELETE", "/admin/x", {}, 404, "Not found"],
-  ];
+    const successfulTests = {
+      "GET/auth/login": ["auth", {}],
+      "GET/sites/hello/images/logo.png": ["site", { name: "hello", "*": ["images", "logo.png"] }],
+      "GET/sites/hello/index.html": ["site", { name: "hello", "*": ["index.html"] }],
+      "GET/sites/hello/": ["site", { name: "hello", "*": [""] }],
+      "GET/sites/hello/a/b/c/d.js": ["site", { name: "hello", "*": ["a", "b", "c", "d.js"] }],
+      "GET/sites/hello/a%20b.png": ["site", { name: "hello", "*": ["a%20b.png"] }],
+      "GET/sites/hello/a//b.png": ["site", { name: "hello", "*": ["a", "", "b.png"] }],
+      "GET/sites/hello//": ["site", { name: "hello", "*": ["", ""] }],
 
-  const ogErr = console.error;
-  try {
-    console.error = () => {};
-    for (const [name, method, path, headers, status, body] of cases) {
-      const res = await onFetch({ method, url: `https://example.com${path}`, headers: new Headers(headers) }, env, {});
-      check(`${name} status`, res.status, status);
-      check(`${name} body`, await res.text(), body);
+      "GET/files/tok123": ["file", { token: "tok123" }],
+      "GET/files/tok123/css/site.css": ["file", { token: "tok123", "*": ["css", "site.css"] }],
+
+      "GET/api/cubes": ["listCubes", {}],
+      "POST/api/cubes": ["createCube", {}],
+      "GET/api/cubes/my-cube": ["readCube", { name: "my-cube" }],
+      "DELETE/api/cubes/my-cube/publish": ["unpublishCube", { name: "my-cube" }],
+      "GET/preview/my-cube/assets/app.js": ["preview", { name: "my-cube", "*": ["assets", "app.js"] }],
+      "GET/preview/my-cube/": ["preview", { name: "my-cube", "*": [""] }],
+      "GET/a/list": ["listA", {}],
+      "GET/a/list/q/z": ["listXZ", { x: "q" }],
+      "GET/a/42": ["getA", { id: "42" }],
+      "GET/a/42/y": ["getAY", { id: "42" }],
+    };
+
+    const failedTests = {
+      //path: errorMsg
+      "GET/sites/hello": "no trailing slash: 404 today",
+      "GET/sites/hello/a:b.png": "':' is legal in a URL path. 500 or 404?",
+      "GET/sites/hello/*": "'*' at the end. 500 or 404?",
+      "GET/files/tok123/a:b.png": "':' is legal in a URL path. 500 or 404?",
+      "GET/files/tok123/*": "'*' at the end. 500 or 404?",
+      "Get/nope": "404",
+      "PUT/api/cubes": "wrong method",
+      "PATCH/api/cubes/my-cube": "wrong method",
+      "GET/api/cubes/my-cube/save": "save is POST only",
+      "GET/api/cubes/my-cube/unknown": "404",
+    };
+
+    for (const [route, table] of Object.entries(badRoutes)) {
+      try {
+        makeRouter(table, AUTHS);
+        console.error(route, JSON.stringify(table));
+      } catch (e) {
+      }
     }
-  } finally { console.error = ogErr; }
 
-  check("toString", router.toString(),
-    `GET/admin/*: +Main#Auth=b[]\nGET/*: +Main#Public=a[]\nPOST/admin/:param: +Main+SameSite#Auth-ReadAccess=c[,,id]`);
+    for (const [path, [funcName, params]] of Object.entries(successfulTests)) {
+      const { params: matchedParams, func } = router.match(path);
+      if (func.name !== funcName)
+        console.error(path, `fail path to func: expected ${funcName}, got ${func.name}`);
+      const actual = JSON.stringify(matchedParams);
+      const expected = JSON.stringify(params);
+      if (actual !== expected)
+        console.error(path, `fail params parsing: expected ${expected}, got ${actual}`);
+    }
 
-  const result = document.createElement("pre");
-  result.textContent = failures.length ? failures.join("\n") : `All ${cases.length} request cases and router checks passed.`;
-  document.body.append(result);
-  if (failures.length) throw new Error(result.textContent);
-</script>
+    for (const [path, [funcName, expectedError]] of Object.entries(failedTests)) {
+      try {
+        const { params: matchedParams, func } = router.match(path);
+        console.error(path, `fail: expected error ${expectedError}, got func ${func.name} with params ${JSON.stringify(matchedParams)}`);
+      } catch (e) {
+      }
+    }
+  </script>
+
+  <pre><code class="language-javascript"><script>document.currentScript.replaceWith(document.getElementById("test").textContent)</script></code>
+  <link rel="stylesheet"
+    href="https://cdn.jsdelivr.net/gh/highlightjs/cdn-release@11.12.0/build/styles/default.min.css">
+  <script src="https://cdn.jsdelivr.net/gh/highlightjs/cdn-release@11.12.0/build/highlight.min.js"></script>
+  <script>hljs.highlightAll();</script>
+</body>
+
+</html>

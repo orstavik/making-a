@@ -1,0 +1,100 @@
+<script id="demo" type="module">
+  import { makeRouter } from "../router.js";
+
+  const Main = next => async arg => {
+    try { return await next(arg); }
+    catch (e) { console.error(e); return new Response("Error", { status: 500 }); }
+  };
+  const SameSite = next => arg => {
+    if (arg.req.headers.get("Origin") !== new URL(arg.req.url).origin) throw new Error("Cross-site");
+    return next(arg);
+  };
+  const Public = next => next;
+  const Auth = next => arg => {
+    const user = arg.env.users[arg.req.headers.get("Authorization")];
+    if (!user) throw new Error("Unauthorized");
+    arg.state.user = user;
+    return next(arg);
+  };
+  const ReadAccess = next => arg => {
+    if (!arg.env.readable.includes(arg.state.id)) throw new Error("Forbidden");
+    return next(arg);
+  };
+
+  const a = () => new Response("a");
+  const b = ({ state }) => new Response(`b:${state.user}`);
+  const c = ({ state }) => new Response(`c:${state.user}:${state.id}`);
+
+  const AUTHS = [Public, Auth];
+  const router = makeRouter({
+    "GET/*":          [Main, Public, a],
+    "GET/admin/*":    [Main, Auth, b],
+    "POST/admin/:id": [Main, SameSite, Auth, ReadAccess, c],
+  }, AUTHS);
+
+  async function onFetch(req, env, ctx) {
+    const ep = router.match(req.method + new URL(req.url).pathname);
+    if (!ep) return new Response("Not found", { status: 404 });
+    return ep.func({ req, env, ctx, state: ep.params });
+  }
+  Object.assign(window, { Main, SameSite, Public, Auth, ReadAccess, a, b, AUTHS, router, onFetch });
+</script>
+
+<h2>Router Test</h2>
+<pre>
+  <script>document.currentScript.replaceWith(document.getElementById("demo").textContent)</script>
+</pre>
+
+<script type="module">
+  import { makeRouter } from "../router.js";
+
+  const { Main, SameSite, Public, Auth, a, b, AUTHS, router, onFetch } = window;
+  const failures = [];
+  const check = (name, actual, expected) =>
+    actual === expected || failures.push(`${name}: expected ${JSON.stringify(expected)}, got ${JSON.stringify(actual)}`);
+  const checkThrows = (name, table, expected) => {
+    let msg;
+    try { makeRouter(table, AUTHS); } catch (e) { msg = e.message; }
+    check(name, msg, expected);
+  };
+
+  for (const [name, table, expected] of [
+    ["unnamed fn", { "GET/x": [Public, () => "x"] }, 'Routing table must contain only named functions : "GET/x" index 1.'],
+    ["missing auth", { "GET/x": [Main, a] }, 'Routing table "GET/x". Missing authWrapper.'],
+    ["missing endpoint", { "GET/x": [Main, Public] }, 'Routing table "GET/x". Missing endPoint.'],
+    ["public mixed", { "GET/x": [Public, Auth, a] }, 'Routing table "GET/x" [0]. Public auth ("Public") is mixed with other auth wrappers.'],
+    ["duplicate fn", { "GET/x": [Auth, Auth, a] }, 'Routing table "GET/x" [1]. "Auth" is used multiple times.'],
+    ["role conflict", { "GET/ok": [SameSite, Public, a], "GET/x": [Public, SameSite, b] }, 'Routing table "GET/x" [1]. "SameSite" is positioned as PostAuth, but already used as PreAuth.'],
+    ["endpoint as wrapper", { "GET/ok": [Public, a], "GET/x": [Public, a, b] }, 'Routing table "GET/x" [1]. "a" is positioned as PostAuth, but already used as EndPoint.'],
+  ]) checkThrows(name, table, expected);
+
+  const env = { users: { "Bearer secret": "ada" }, readable: ["ok"] };
+  const auth = { Authorization: "Bearer secret" };
+  const origin = { Origin: "https://example.com" };
+  const cases = [
+    ["fallback", "GET", "/", {}, 200, "a"],
+    ["auth sets state.user", "GET", "/admin/x", auth, 200, "b:ada"],
+    ["missing auth throws", "GET", "/admin/x", {}, 500, "Error"],
+    ["post ok", "POST", "/admin/ok", { ...auth, ...origin }, 200, "c:ada:ok"],
+    ["post bad id throws", "POST", "/admin/no", { ...auth, ...origin }, 500, "Error"],
+    ["unknown method", "DELETE", "/admin/x", {}, 404, "Not found"],
+  ];
+
+  const ogErr = console.error;
+  try {
+    console.error = () => {};
+    for (const [name, method, path, headers, status, body] of cases) {
+      const res = await onFetch({ method, url: `https://example.com${path}`, headers: new Headers(headers) }, env, {});
+      check(`${name} status`, res.status, status);
+      check(`${name} body`, await res.text(), body);
+    }
+  } finally { console.error = ogErr; }
+
+  check("toString", router.toString(),
+    `GET/admin/*: +Main#Auth=b[]\nGET/*: +Main#Public=a[]\nPOST/admin/:param: +Main+SameSite#Auth-ReadAccess=c[,,id]`);
+
+  const result = document.createElement("pre");
+  result.textContent = failures.length ? failures.join("\n") : `All ${cases.length} request cases and router checks passed.`;
+  document.body.append(result);
+  if (failures.length) throw new Error(result.textContent);
+</script>
