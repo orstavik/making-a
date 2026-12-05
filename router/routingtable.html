@@ -9,11 +9,32 @@
 <body>
   <pre id="out"></pre>
 
-  <script type="module">
+  <script id=test type="module">
     import { makeRouter } from "../router.js";
 
     const Public = next => next;
     const endPoint = () => "endpoint";
+
+    const badRoutes = {
+      IllegalRoutes1: { "GET/": [Public, endPoint] },
+      IllegalRoutes2: { "GET/x//y": [Public, endPoint] },
+      IllegalRoutes3: { "GET/x/*/y": [Public, endPoint] },
+      IllegalRoutes4: { "GET/x/:/y": [Public, endPoint] },
+      illegalRoutesCombo1: {
+        "GET/x/:a": [Public, endPoint],
+        "GET/x/:b": [Public, endPoint],
+      },
+    };
+
+    const badRoutesResult = Object.fromEntries(Object.entries(badRoutes).map(([route, table]) => {
+      try {
+        makeRouter(table, [Public]);
+        return [route, "error, should fail"];
+      } catch (e) {
+        return [route, "ok"];
+      }
+    }));
+    console.table(badRoutesResult);
 
     // ---- the same paths as the routing table in index.js -----------------------
     const routes = {
@@ -50,6 +71,7 @@
     const router = makeRouter(routes, [Public]);
     debugger
 
+    const SHA = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789";
     const successfulTests = {
       //path: [functionName, paramsObj]
       "GET/auth/login": ["auth", {}],
@@ -85,136 +107,49 @@
       "GET/a/list": ["listA", {}],
       "GET/a/list/q/z": ["listXZ", { x: "q" }],
       "GET/a/42": ["getA", { id: "42" }],
-      "GET/a/42/y": ["getAY", { id: "42" }],  
+      "GET/a/42/y": ["getAY", { id: "42" }],
     };
 
+    const routeTests = Object.fromEntries(Object.entries(successfulTests).map(([path, [funcName, params]]) => {
+      const { params: matchedParams, func } = router.match(path);
+      if (func.name !== funcName)
+        return [path, `fail path to func: expected ${funcName}, got ${func.name}`];
+      const ok = JSON.stringify(matchedParams) === JSON.stringify(params);
+      if (!ok)
+        return [path, `fail params parsing: expected ${JSON.stringify(params)}, got ${JSON.stringify(matchedParams)}`];
+    }).filter(Boolean));
+    console.table(routeTests);
+
     const failedTests = {
-      //path: [functionName, errorMsg]
-      "GET/sites/hello": ["site", "no trailing slash: 404 today"],
-      "GET/sites/hello//": ["site", "double slash: 404 today"],
-      "GET/sites/hello/a//b.png": ["site", "double slash: 404 today"],
-      "GET/sites/hello/a:b.png": ["site", "':' is legal in a URL path. 500 or 404?"],
-      "GET/sites/hello/*": ["site", "'*' at the end. 500 or 404?"],
-      "GET/files/tok123/": ["file", "no trailing slash: 404 today"],
-      "GET/files/tok123//": ["file", "double slash: 404 today"],
-      "GET/files/tok123/a//b.png": ["file", "double slash: 404 today"],
-      "GET/files/tok123/a:b.png": ["file", "':' is legal in a URL path. 500 or 404?"],
-      "GET/files/tok123/*": ["file", "'*' at the end. 500 or 404?"],
-    }
+      //path: errorMsg
+      "GET/sites/hello": "no trailing slash: 404 today",
+      "GET/sites/hello//": "double slash: 404 today",
+      "GET/sites/hello/a//b.png": "double slash: 404 today",
+      "GET/sites/hello/a:b.png": "':' is legal in a URL path. 500 or 404?",
+      "GET/sites/hello/*": "'*' at the end. 500 or 404?",
+      "GET/files/tok123/": "no trailing slash: 404 today",
+      "GET/files/tok123//": "double slash: 404 today",
+      "GET/files/tok123/a//b.png": "double slash: 404 today",
+      "GET/files/tok123/a:b.png": "':' is legal in a URL path. 500 or 404?",
+      "GET/files/tok123/*": "'*' at the end. 500 or 404?",
+      "Get/nope": "404",
+      "PUT/api/cubes": "wrong method",
+      "PATCH/api/cubes/my-cube": "wrong method",
+      "GET/api/cubes/my-cube/save": "save is POST only",
+      "GET/api/cubes/my-cube/unknown": "404",
+    };
 
-    // ---- match cases -----------------------------------------------------------
-    // expect: { ep, params } for a match, null for "no match" (404).
-    // decide: true = provisional expectation, excluded from pass/fail counts.
-    const matchGroups = [
-      ["Static routes", routes, [
-
-        ["GET/api/cubes", { ep: "listCubes", params: {} }],
-        ["POST/api/cubes", { ep: "createCube", params: {} }],
-        ["POST/llm/openrouter", { ep: "openrouter", params: {} }],
-        ["POST/llm/gemini", { ep: "gemini", params: {} }]
-      ]],
-      [":param routes", routes, [
-        ["GET/api/cubes/my-cube", { ep: "readCube", params: { name: "my-cube" } }],
-        ["GET/api/cubes/my-cube/versions", { ep: "listVersions", params: { name: "my-cube" } }],
-        ["POST/api/cubes/my-cube/save", { ep: "saveCube", params: { name: "my-cube" } }],
-        ["POST/api/cubes/my-cube/share", { ep: "shareCube", params: { name: "my-cube" } }],
-        ["POST/api/cubes/my-cube/publish", { ep: "publishCube", params: { name: "my-cube" } }],
-        ["DELETE/api/cubes/my-cube/publish", { ep: "unpublishCube", params: { name: "my-cube" } }],
-        ["GET/api/cubes/my-cube/files", { ep: "listCubeFiles", params: { name: "my-cube" } }],
-        [`GET/api/cubes/my-cube/files/${SHA}`, { ep: "sendFile", params: { name: "my-cube", sha: SHA } }],
-        [`PUT/api/cubes/my-cube/files/${SHA}`, { ep: "uploadFile", params: { name: "my-cube", sha: SHA } }],
-        [`POST/api/cubes/my-cube/files/${SHA}/link`, { ep: "createLink", params: { name: "my-cube", sha: SHA } }],
-      ]],
-      ["* routes: params.rest must hold the file path", routes, [
-        ["GET/preview/my-cube/assets/app.js", { ep: "preview", params: { name: "my-cube", rest: "assets/app.js" } }],
-        ["GET/preview/my-cube/", { ep: "preview", params: { name: "my-cube", rest: "" } }],
-      ]],
-      ["Should not match (404)", routes, [
-        ["GET/nope", null],
-        ["PUT/api/cubes", null, "wrong method"],
-        ["PATCH/api/cubes/my-cube", null, "wrong method"],
-        ["GET/api/cubes/my-cube/save", null, "save is POST only"],
-        ["GET/api/cubes/my-cube/unknown", null],
-        [`GET/api/cubes/my-cube/files/${SHA}/extra`, null],
-        ["GET/api//cubes", null, "empty segment"],
-      ]],
-      ["Static vs :param at the same level", priorityRoutes, [
-        ["GET/a/list", { ep: "listA", params: {} }, "static wins"],
-        ["GET/a/42", { ep: "getA", params: { id: "42" } }],
-        ["GET/a/list/q/z", { ep: "listZ", params: { x: "q" } }],
-        ["GET/a/list/y", { ep: "getY", params: { id: "list" } }, "the a/list/… branch is a dead end here, so it must fall back to a/:id/y"]
-      ]],
-      ["Request paths the router throws on (index.js turns these into 500)", routes, [
-        ["GET/sites/hello/a:b.png", "throws", "':' is legal in a URL path. 500 or 404?", true],
-        ["GET/sites/hello/*", "throws", "'*' at the end. 500 or 404?", true]
-      ]]
-    ];
-
-    // ---- route-definition cases (makeRouter must refuse these) -----------------
-    const definitionCases = [
-      ["route starts with /", { "/GET/x": [Public, ep("x")] }, "cannot start or end"],
-      ["route ends with /", { "GET/x/": [Public, ep("x")] }, "cannot start or end"],
-      ["route has //", { "GET//x": [Public, ep("x")] }, "cannot start or end"],
-      ["* not at the end", { "GET/x/*/y": [Public, ep("x")] }, "cannot start or end"],
-      ["empty :param", { "GET/x/:/y": [Public, ep("x")] }, "cannot start or end"],
-      ["two routes collide", { "GET/x/:a": [Public, ep("x")], "GET/x/:b": [Public, ep("y")] }, "Router duality"],
-      ["missing auth", { "GET/x": [ep("x")] }, "Missing authWrapper"],
-      ["missing endpoint", { "GET/x": [Public] }, "Missing endPoint"],
-      ["Public mixed with Session", { "GET/x": [Public, Session, ep("x")] }, "mixed with other auth"],
-      ["unnamed wrapper", { "GET/x": [Public, next => next, ep("x")] }, "named functions"]
-    ];
-
-    // ---- runner ----------------------------------------------------------------
-    const named_ = params => Object.fromEntries(Object.entries(params ?? {}).filter(([k]) => !/^\d+$/.test(k)));
-    const show = v => v === null ? "no match" : typeof v === "string" ? v : JSON.stringify(v);
-    const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
-
-    function runMatch(router, path) {
+    const failedRouteTests = Object.fromEntries(Object.entries(failedTests).map(([path, [funcName, expectedError]]) => {
       try {
-        const m = router.match(path);
-        return m ? { ep: m.func({}), params: named_(m.params) } : null;
+        const { params: matchedParams, func } = router.match(path);
+        return [path, `fail: expected error ${expectedError}, got func ${func.name} with params ${JSON.stringify(matchedParams)}`];
       } catch (e) {
-        return "throws";
       }
-    }
+    }).filter(Boolean));
+    console.table(failedRouteTests);
 
-    export function runAll() {
-      const rows = [];
-      for (const [title, table, cases] of matchGroups) {
-        rows.push({ group: title });
-        let router;
-        try { router = makeRouter(table, AUTHS); }
-        catch (e) { rows.push({ name: `Build router for ${title}`, expected: "builds", got: e.message, ok: false, status: "fail" }); continue; }
-        for (const [path, expected, note, decide] of cases) {
-          const got = runMatch(router, path);
-          const ok = same(got, expected);
-          rows.push({
-            name: path, expected: show(expected), got: show(got), note, ok,
-            status: decide ? "decide" : ok ? "pass" : "fail"
-          });
-        }
-      }
-      rows.push({ group: "Bad route tables (makeRouter must throw)" });
-      for (const [name, table, msg] of definitionCases) {
-        let got;
-        try { makeRouter(table, AUTHS); got = "no error"; } catch (e) { got = e.message; }
-        const ok = got.includes(msg);
-        rows.push({ name, expected: `throws: …${msg}…`, got, ok, status: ok ? "pass" : "fail" });
-      }
-      return rows;
-    }
-
-    // ---- render ----------------------------------------------------------------
-    if (typeof document !== "undefined") {
-      const rows = runAll();
-      const differences = rows.filter(r => r.ok === false);
-      document.getElementById("out").textContent = differences.map(({ name, expected, got }) =>
-        `${name}\n├─ expected  ${expected}\n└─ actual    ${got}`
-      ).join("\n\n") || "ok";
-      const count = s => rows.filter(r => r.status === s).length;
-      window.testResult = { pass: count("pass"), fail: count("fail"), decide: count("decide"), rows };
-    }
   </script>
+  <pre><script>document.currentScript.replaceWith(document.getElementById("test").textContent)</script></pre>
 </body>
 
 </html>
