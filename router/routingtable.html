@@ -1,11 +1,6 @@
 <!DOCTYPE html>
 <html lang="en">
 
-<head>
-  <meta charset="utf-8">
-  <title>router.js path tests</title>
-</head>
-
 <body>
   <pre id="out"></pre>
 
@@ -53,15 +48,13 @@
       IllegalDecorator: { "GET/a": [Public, notDecorator, endPoint] },
     };
 
-    const badRoutesResult = Object.fromEntries(Object.entries(badRoutes).map(([route, table]) => {
+    for (const [route, table] of Object.entries(badRoutes)) {
       try {
         makeRouter(table, AUTHS);
-        return [route, "error." + JSON.stringify(table)];
+        console.error(route, JSON.stringify(table));
       } catch (e) {
-        return [route, "ok. " + e.message];
       }
-    }));
-    console.table(badRoutesResult);
+    }
 
     const routes = {
       "GET/auth/login": [Public, function auth() { }],
@@ -114,15 +107,15 @@
       "GET/a/42/y": ["getAY", { id: "42" }],
     };
 
-    const routeTests = Object.fromEntries(Object.entries(successfulTests).map(([path, [funcName, params]]) => {
+    for (const [path, [funcName, params]] of Object.entries(successfulTests)) {
       const { params: matchedParams, func } = router.match(path);
       if (func.name !== funcName)
-        return [path, `fail path to func: expected ${funcName}, got ${func.name}`];
-      const ok = JSON.stringify(matchedParams) === JSON.stringify(params);
-      if (!ok)
-        return [path, `fail params parsing: expected ${JSON.stringify(params)}, got ${JSON.stringify(matchedParams)}`];
-    }).filter(Boolean));
-    console.table(routeTests);
+        console.error(path, `fail path to func: expected ${funcName}, got ${func.name}`);
+      const actual = JSON.stringify(matchedParams);
+      const expected = JSON.stringify(params);
+      if (actual !== expected)
+        console.error(path, `fail params parsing: expected ${expected}, got ${actual}`);
+    }
 
     const failedTests = {
       //path: errorMsg
@@ -138,17 +131,20 @@
       "GET/api/cubes/my-cube/unknown": "404",
     };
 
-    const failedRouteTests = Object.fromEntries(Object.entries(failedTests).map(([path, [funcName, expectedError]]) => {
+    for (const [path, [funcName, expectedError]] of Object.entries(failedTests)) {
       try {
         const { params: matchedParams, func } = router.match(path);
-        return [path, `fail: expected error ${expectedError}, got func ${func.name} with params ${JSON.stringify(matchedParams)}`];
+        console.error(path, `fail: expected error ${expectedError}, got func ${func.name} with params ${JSON.stringify(matchedParams)}`);
       } catch (e) {
       }
-    }).filter(Boolean));
-    console.table(failedRouteTests);
-
+    }
   </script>
-  <pre><script>document.currentScript.replaceWith(document.getElementById("test").textContent)</script></pre>
+
+  <pre><code class="language-javascript"><pre><script>document.currentScript.replaceWith(document.getElementById("test").textContent)</script></code></pre>
+  <link rel="stylesheet"
+    href="https://cdn.jsdelivr.net/gh/highlightjs/cdn-release@11.12.0/build/styles/default.min.css">
+  <script src="https://cdn.jsdelivr.net/gh/highlightjs/cdn-release@11.12.0/build/highlight.min.js"></script>
+  <script>hljs.highlightAll();</script>
 </body>
 
 </html>
