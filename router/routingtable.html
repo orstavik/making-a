@@ -16,38 +16,41 @@
     const Auth1 = next => next;
     const Auth2 = next => next;
     const notAuth = next => next;
+    const notDecorator = next => "this is not a function";
     const endPoint = () => "endpoint";
     const AUTHS = [Public, Auth1, Auth2];
 
     const badRoutes = {
-      IllegalRoutes1: { "GET/": [Public, endPoint] },
-      IllegalRoutes2: { "GET/x//y": [Public, endPoint] },
-      IllegalRoutes3: { "GET/x/*/y": [Public, endPoint] },
-      IllegalRoutes4: { "GET/x/:/y": [Public, endPoint] },
-      IllegalRoutes5: { "GET/a": [endPoint] },
-      IllegalRoutes6: { "GET/a": [Public] },
-      IllegalRoutes7: { "GET/a": [endPoint, Public] },
-      IllegalRoutes8: { "GET/a": [notAuth, Public, notAuth] },
-      IllegalRoutesCombo1: {
+      IllegalRoute1: { "GET/": [Public, endPoint] },
+      IllegalRoute2: { "GET/x//y": [Public, endPoint] },
+      IllegalRoute3: { "GET/x/*/y": [Public, endPoint] },
+      IllegalRoute4: { "GET/x/:/y": [Public, endPoint] },
+      IllegalDecorator1: { "GET/a": [endPoint] },
+      IllegalDecorator2: { "GET/a": [Public] },
+      IllegalDecorator3: { "GET/a": [endPoint, Public] },
+      IllegalDecorator4: { "GET/a": [notAuth, Public, notAuth] },
+      IllegalDecorator5: { "GET/a": [Public, notDecorator, endPoint] },
+      IllegalRoutes1: {
         "GET/x/:a": [Public, endPoint],
         "GET/x/:b": [Public, endPoint],
       },
-      IllegalRoutesCombo2: {
+      IllegalDecorators1: {
         "GET/a": [notAuth, Public, endPoint],
         "GET/b": [Public, notAuth, endPoint],
       },
-      IllegalRoutesCombo3: {
+      IllegalDecorators2: {
         "GET/a": [Public, notAuth, endPoint],
         "GET/b": [notAuth, Public, endPoint],
       },
-      IllegalRoutesCombo3: {
+      IllegalDecorators3: {
         "GET/a": [Public, notAuth],
         "GET/b": [notAuth, Public, endPoint],
       },
-      IllegalRoutesCombo3: {
+      IllegalDecorators4: {
         "GET/a": [Public, notAuth, endPoint],
         "GET/b": [Public, notAuth],
       },
+      IllegalDecorator: { "GET/a": [Public, notDecorator, endPoint] },
     };
 
     const badRoutesResult = Object.fromEntries(Object.entries(badRoutes).map(([route, table]) => {
