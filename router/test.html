@@ -68,9 +68,10 @@
 
       "GET/a/list": [Public, function listA() { }],
       "GET/a/list/:x/z": [Public, function listXZ() { }],
-      "GET/a/:id": [Public, function getA() { }],
-      "GET/a/:id/y": [Public, function getAY() { }],
-      "GET/a/b": [Public, function getB() { }],
+      "GET/a/b": [Public, function getAB() { }],
+      "GET/a/b/y": [Public, function getABY() { }],
+      "GET/a/:id": [Public, function getA_() { }],
+      "GET/a/:id/y": [Public, function getA_Y() { }],
     };
     const router = makeRouter(routes, [Public]);
 
@@ -95,9 +96,10 @@
       "GET/preview/my-cube/": ["preview", { name: "my-cube", "*": [""] }],
       "GET/a/list": ["listA", {}],
       "GET/a/list/q/z": ["listXZ", { x: "q" }],
-      "GET/a/42": ["getA", { id: "42" }],
-      "GET/a/42/y": ["getAY", { id: "42" }],
-      "GET/a/b": ["getB", {}],
+      "GET/a/b": ["getAB", {}],
+      "GET/a/b/y": ["getABY", {}],
+      "GET/a/42": ["getA_", { id: "42" }],
+      "GET/a/42/y": ["getA_Y", { id: "42" }],
     };
 
     const failedTests = {
