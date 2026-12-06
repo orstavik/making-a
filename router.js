@@ -24,28 +24,28 @@ class Router {
   #flatTree = Object.create(null);
 
   constructor(routingTable, roles) {
-    for (let [pathRaw, row] of Object.entries(routingTable)) {
+    for (let [path, row] of Object.entries(routingTable)) {
       const func = Router.reduceFunc(row, roles);
-      const segsRaw = pathRaw.split("/");
+      const segsRaw = path.split("/");
       let last = segsRaw.length - 1;
       const names = {};
       const segs = segsRaw.map((s, i) => {
         if (!s)
-          throw new Error(`Empty path segment in "${pathRaw}".`);
+          throw new Error(`Empty path segment in "${path}".`);
         if (i === last && s === "*")
           return (names["*"] = i, "*");
         if (s[0] === ":" && s.length > 1)
           return (names[s.slice(1)] = i), ":param";
         if (s.includes("*") || s.includes(":"))
-          throw new Error(`Path segment cannot contain "*" or ":" in "${pathRaw}": "/${s}/"`);
+          throw new Error(`Path segment cannot contain "*" or ":" in "${path}": "/${s}/"`);
         return s;
       });
       if (Object.keys(names).length === 0)
-        this.#flat[pathRaw] = { func, names: {} };
+        this.#flat[path] = { path, func, names: {} };
       const treeNode = segs.reduce((tree, seg) => tree[seg] ??= Object.create(null), this.#tree);
       if (ENDPOINT in treeNode)
-        throw new Error(`Router duality: ${pathRaw} vs ${treeNode[ENDPOINT].pathRaw}`);
-      treeNode[ENDPOINT] = { func, names, pathRaw };
+        throw new Error(`Router duality: ${path} vs ${treeNode[ENDPOINT].path}`);
+      treeNode[ENDPOINT] = { path, func, names };
     }
   }
 
@@ -85,7 +85,7 @@ class Router {
         throw new Error(`Routing decorator "${decorator.name}" must return a function.`);
       if (wrapped === inner)
         return inner;
-      return Object.defineProperty(wrapped, "name", { value: roles.get(decorator) + decorator.name });
+      return wrapped.name ? wrapped : Object.defineProperty(wrapped, "name", { value: roles.get(decorator) + decorator.name });
     }, endPoint);
   }
 }
