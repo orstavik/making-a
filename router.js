@@ -77,16 +77,19 @@ class Router {
   }
 
   static reduceFunc(funcs, roles) {
-    const endPoint = funcs.at(-1);
-    // let name = ROLES.EndPoint + endPoint.name;
-    return funcs.slice(0, -1).reduceRight((inner, decorator) => {
-      let wrapped = decorator(inner);
-      if (typeof wrapped !== "function")
+    let fn = funcs.at(-1);
+    for (let i = funcs.length - 2; i >= 0; i--) {
+      const decorator = funcs[i];
+      const next = decorator(fn);
+      if (next === fn)
+        continue;
+      fn = next;
+      if (typeof fn !== "function")
         throw new Error(`Routing decorator "${decorator.name}" must return a function.`);
-      if (wrapped === inner)
-        return inner;
-      return wrapped.name ? wrapped : Object.defineProperty(wrapped, "name", { value: roles.get(decorator) + decorator.name });
-    }, endPoint);
+      if (!fn.name)
+        Object.defineProperty(fn, "name", { value: roles.get(decorator) + decorator.name });
+    }
+    return fn;
   }
 }
 
