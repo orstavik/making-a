@@ -125,7 +125,7 @@
     }
 
     for (const [path, [funcName, params]] of Object.entries(successfulTests)) {
-      const { params: matchedParams, func } = router.match(path);
+      const { params: matchedParams, func } = router(path);
       if (func.name !== funcName)
         console.error(path, `fail path to func: expected ${funcName}, got ${func.name}`);
       const actual = JSON.stringify(matchedParams);
@@ -136,7 +136,7 @@
 
     for (const [path, [funcName, expectedError]] of Object.entries(failedTests)) {
       try {
-        const { params: matchedParams, func } = router.match(path);
+        const { params: matchedParams, func } = router(path);
         console.error(path, `fail: expected error ${expectedError}, got func ${func.name} with params ${JSON.stringify(matchedParams)}`);
       } catch (e) {
       }

@@ -19,7 +19,6 @@ function makeParams(names, segs) {
 }
 
 class Router {
-  #flat = Object.create(null);
   #tree = Object.create(null);
 
   constructor(routingTable, roles) {
@@ -39,8 +38,6 @@ class Router {
           throw new Error(`Path segment cannot contain "*" or ":" in "${path}": "/${s}/"`);
         return s;
       });
-      if (Object.keys(names).length === 0)
-        this.#flat[path] = { path, func, names: {} };
       const treeNode = segs.reduce((tree, seg) => tree[seg] ??= Object.create(null), this.#tree);
       if (ENDPOINT in treeNode)
         throw new Error(`Router duality: ${path} vs ${treeNode[ENDPOINT].path}`);
@@ -53,8 +50,6 @@ class Router {
    * @returns {func: value, params: {Object}}
    */
   match(path) {
-    if (path in this.#flat)
-      return { func: this.#flat[path].func, params: Object.create(null) };
     if (path.startsWith("/")) throw new Error(`Path cannot start with "/": ${path}`);
     if (path.endsWith("*")) throw new Error(`Path cannot end with "*": ${path}`);
     if (path.includes(":")) throw new Error(`Path cannot contain ":": ${path}`);
@@ -62,17 +57,6 @@ class Router {
     const ep = matchPath(this.#tree, segs, 0);
     if (ep)
       return { ...ep, params: makeParams(ep.names, segs) };
-  }
-
-  /**
-   * prints a simple list of all endPoints in alphabetical and priority order.
-   */
-  toString() {
-    const sortable = s => s.replaceAll(":", "\uFFFE").replaceAll("*", "\uFFFF");
-    return Object.entries(this.#flat)
-      .sort(([a], [b]) => (a = sortable(a)) < (b = sortable(b)) ? -1 : a > b ? 1 : 0)
-      .map(([path, { func, names }]) => path + ": " + func.name + "[" + (names || "") + "]")
-      .join("\n");
   }
 
   static reduceFunc(funcs, roles) {
@@ -135,5 +119,6 @@ function checkRoutingTable(routingTableOg, AUTHS) {
 
 export function makeRouter(routingTableOg, auths) {
   const { roles, routingTable } = checkRoutingTable(routingTableOg, auths);
-  return new Router(routingTable, roles);
+  const router = new Router(routingTable, roles);
+  return router.match.bind(router);
 }
