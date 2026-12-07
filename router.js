@@ -21,7 +21,6 @@ function makeParams(names, segs) {
 class Router {
   #flat = Object.create(null);
   #tree = Object.create(null);
-  #flatTree = Object.create(null);
 
   constructor(routingTable, roles) {
     for (let [path, row] of Object.entries(routingTable)) {
@@ -70,7 +69,7 @@ class Router {
    */
   toString() {
     const sortable = s => s.replaceAll(":", "\uFFFE").replaceAll("*", "\uFFFF");
-    return Object.entries({ ...this.#flat, ...this.#flatTree })
+    return Object.entries(this.#flat)
       .sort(([a], [b]) => (a = sortable(a)) < (b = sortable(b)) ? -1 : a > b ? 1 : 0)
       .map(([path, { func, names }]) => path + ": " + func.name + "[" + (names || "") + "]")
       .join("\n");
