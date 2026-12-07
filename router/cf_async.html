@@ -1,87 +1,164 @@
-<script id="worker" type="module">
+<script id="async" type="module">
   import { makeRouter } from "../router.js";
 
-  const getCookie = (req, name) => req.headers.get("Cookie")?.split(";")
-    .map(c => c.trim().split("=")).findLast(([k]) => k === name)?.[1];
+  async function sleep(s) {
+    await fetch(`https://reqres.in/api/users?delay=${s}`);  //cloudflare platform: must use this
+    // await new Promise(r => setTimeout(r, s * 1000));          //browser: can use this
+  }
 
   const Public = next => next;
-  const Auth = next => arg => {
-    const token = getCookie(arg.req, "__Session__");
-    if (!token) throw new Error("Unauthorized");
-    const proceed = user => {
-      if (!user) throw new Error("Unauthorized");
-      arg.state.user = user;
+
+  const seen = new Set();
+
+  const OneSec = next => async arg => {
+    if (seen.has(arg.req.url.pathname))
+      return next(arg);
+    seen.add(arg.req.url.pathname);
+    await sleep(1);
+    return next(arg);
+  };
+
+  const OneSecFast = next => arg => {
+    const proceed = () => {
       return next(arg);
     };
-    const user = token === arg.env.ADMIN_SESSION ? "Admin" : arg.env.SESSIONS.get(token);
-    return typeof user?.then === "function" ? user.then(proceed) : proceed(user);
+    if (seen.has(arg.req.url.pathname))
+      return proceed();
+    seen.add(arg.req.url.pathname);
+    return sleep(1).then(proceed);
   };
 
-  const hello = () => new Response("Hello Cloudflare!");
-  const secret = ({ state }) => new Response(`Top secret for ${state.user}`);
-
-  const onErr = e => {
-    try { console.error(e); } catch {}
-    return new Response("Internal Error", { status: 500 });
-  };
-  const cfErrorGate = next => arg => {
-    try {
-      const v = next(arg);
-      return typeof v?.then === "function" ? Promise.resolve(v).catch(onErr) : v;
-    } catch (e) {
-      return onErr(e);
-    }
-  };
-  const poisonEnv = new Proxy({}, { get() { throw new Error("Endpoints must read resources from state, not env."); } });
-  const cfEndPointGate = fn => arg => fn({ ...arg, env: poisonEnv, state: Object.freeze(arg.state) });
+  const endPoint = ({ req, env, ctx, state }) => new Response(`Hello: ${req.url.pathname}`);
 
   const routingTable = {
-    "GET/hello":  [Public, hello],
-    "GET/secret": [Auth, secret],
+    "GET/hello": [Public, OneSec, endPoint],
+    "GET/hello-sunshine": [Public, OneSecFast, endPoint],
   };
-  for (const row of Object.values(routingTable)) {
-    row.unshift(cfErrorGate);
-    row.splice(-1, 0, cfEndPointGate);
-  }
-  const router = makeRouter(routingTable, [Public, Auth]);
+  const router = makeRouter(routingTable, [Public]);
 
-  export default window.worker = { // drop "window.worker =", it is just for browser testing
-    fetch(req, env, ctx) {
+  const worker = {
+    fetch({ req, env, ctx }) {
       Object.defineProperty(req, "url", { value: new URL(req.url) });
-      const endPoint = router.match(req.method + req.url.pathname);
+      const endPoint = router(req.method + req.url.pathname);
       if (!endPoint) return new Response("Not found", { status: 404 });
-      return endPoint.func({ req, env, ctx, state: endPoint.params });
+      const { params, names, path } = endPoint;
+      return endPoint.func({ req, env, ctx, state: { params, names, path } });
     }
   };
-</script>
+  export default worker;
 
-<h2>Cloudflare Router Sync/Async Example</h2>
-<p>Minimal Worker handling sync paths synchronously and async paths via promises without <code>async</code>/<code>await</code>, guarded by <code>cfErrorGate</code>.</p>
-<pre>
-  <script>document.currentScript.replaceWith(document.getElementById("worker").textContent)</script>
-</pre>
+  //TEST
+  const test = [
+    ["/hello", 1000],
+    ["/hello-sunshine", 1000],
+    ["/hello", 0],
+    ["/hello-sunshine", 0],
+  ];
 
-<script type="module">
-  const makeReq = (path, headers) => Object.defineProperty(new Request("https://hello.workers.dev" + path), "headers", { value: new Headers(headers) });
-  const env = {
-    ADMIN_SESSION: "admin",
-    SESSIONS: { async get(token) { return token === "secret" ? "Ada" : null; } },
-  };
-  const ctx = { waitUntil() {} };
-
-  for (const [req, expectAsync, status, expected] of [
-    [makeReq("/hello"), false, 200, "Hello Cloudflare!"],
-    [makeReq("/secret", { Cookie: "__Session__=admin" }), false, 200, "Top secret for Admin"],
-    [makeReq("/secret"), false, 500, "Internal Error"],
-    [makeReq("/secret", { Cookie: "__Session__=secret" }), true, 200, "Top secret for Ada"],
-    [makeReq("/secret", { Cookie: "__Session__=invalid" }), true, 500, "Internal Error"],
-  ]) {
-    const out = window.worker.fetch(req, env, ctx);
-    const isAsync = typeof out?.then === "function";
-    const res = isAsync ? await out : out;
-    const body = await res.text();
-    const ok = isAsync === expectAsync && res.status === status && body === expected;
-    console.log(`${ok ? "PASS" : "FAIL"} ${req.method} ${req.url.pathname} (${isAsync ? "async" : "sync"}) -> ${res.status} ${body}`);
-    if (!ok) console.error(`Expected async=${expectAsync} ${status} ${JSON.stringify(expected)}, got async=${isAsync} ${res.status} ${JSON.stringify(body)}`);
+  for await (const [path, expectMin] of test) {
+    const start = Date.now();
+    const res = await worker.fetch({ req: new Request("https://example.com" + path, { method: "GET" }) });
+    console.log(`path=${path} -> ${Date.now() - start} ms, expected >= ${expectMin}`);
   }
 </script>
+
+<h1>async!</h1>
+<pre>
+  <script>document.currentScript.replaceWith(document.getElementById("async").textContent)</script>
+</pre>
+
+<script id="auth" type="module">
+  import { makeRouter } from "../router.js";
+
+  function getAuthorizationBearer(req, name) {
+    return req.headers.get("Authorization")?.split(" ")[1];
+  }
+
+  //mock security layer
+  const key = await crypto.subtle.generateKey({ name: 'AES-GCM', length: 256 }, true, ['encrypt', 'decrypt']);
+  const algorithm = { name: 'AES-GCM', iv: crypto.getRandomValues(new Uint8Array(12)) };
+  const secret1raw = await crypto.subtle.encrypt(algorithm, key, new TextEncoder().encode('Hello'));
+  const secret2raw = await crypto.subtle.encrypt(algorithm, key, new TextEncoder().encode('Sunshine'));
+  const secret12raw = await crypto.subtle.encrypt(algorithm, key, new TextEncoder().encode('HelloSunshine'));
+  const hackRaw = await crypto.subtle.encrypt(algorithm, key, new TextEncoder().encode('hack'));
+  const secret1 = btoa(String.fromCharCode(...new Uint8Array(secret1raw)));
+  const secret2 = btoa(String.fromCharCode(...new Uint8Array(secret2raw)));
+  const secret12 = btoa(String.fromCharCode(...new Uint8Array(secret12raw)));
+  const hack = btoa(String.fromCharCode(...new Uint8Array(hackRaw)));
+  const decrypt = async (encryptedB64) => {
+    const encrypted = Uint8Array.from(atob(encryptedB64), c => c.charCodeAt(0));
+    return new TextDecoder().decode(await crypto.subtle.decrypt(algorithm, key, encrypted));
+  };
+
+  const Public = next => next;
+
+  const Auth1 = next => async ({ req, env, ctx }) => {
+    const cookie = getAuthorizationBearer(req, "secret1");
+    const secret1 = await decrypt(cookie);
+    if (!secret1.startsWith("Hello"))
+      throw new Error("Unauthorized");
+    return next({ req, env, ctx });
+  };
+
+  const Auth2 = next => async ({ req, env, ctx }) => {
+    const cookie = getAuthorizationBearer(req, "secret2");
+    const secret2 = await decrypt(cookie);
+    if (!secret2.endsWith("Sunshine"))
+      throw new Error("Unauthorized");
+    return next({ req, env, ctx });
+  };
+
+  const hello = () => new Response("Hello Sunshine!");
+
+  const routingTable = {
+    "GET/open": [Public, hello],
+    "GET/secret1": [Auth1, hello],
+    "GET/secret2": [Auth2, hello],
+    "GET/secret12": [Auth1, Auth2, hello],
+  };
+  const router = makeRouter(routingTable, [Public, Auth1, Auth2]);
+
+  const worker = {
+    fetch({ req, env, ctx }) {
+      Object.defineProperty(req, "url", { value: new URL(req.url) });
+      const endPoint = router(req.method + req.url.pathname);
+      if (!endPoint) return new Response("Not found", { status: 404 });
+      return endPoint.func({ req, env, ctx, state: { params: endPoint.params, names: endPoint.names, path: endPoint.path } });
+    }
+  };
+  export default worker;
+
+  //TEST
+  const test = [
+    ["GET/open", 0],
+    ["GET/secret1", 10, secret1],
+    ["GET/secret1", 0, secret1],
+    ["GET/secret1", 10, hack, "error"],
+    ["GET/secret2", 10, secret2],
+    ["GET/secret2", 0, secret2],
+    ["GET/secret2", 10, hack, "error"],
+    ["GET/secret12", 10, secret12],
+    ["GET/secret12", 0, secret12],
+    ["GET/secret12", 10, hack, "error"],
+  ];
+
+  for (const [path, expectStatus, token, error] of test) {
+    // debugger;
+    const headers = new Headers();
+    if (token) headers.set("Authorization", "Bearer " + token);
+    const req = new Request("https://example.com" + path, { method: "GET", headers });
+    try {
+      const res = await worker.fetch({ req });
+      console.log(`path=${path} -> ${res.status}, expected ${expectStatus}${error ? ", error expected" : ""}`);
+    } catch (e) {
+      error ?
+        console.log(`hack failed as expected: ${e}`) :
+        console.error(`unexpected error: ${e}`);
+    }
+  }
+</script>
+
+<h1>async!</h1>
+<pre>
+  <script>document.currentScript.replaceWith(document.getElementById("auth").textContent)</script>
+</pre>
