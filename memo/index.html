@@ -1,0 +1,74 @@
+<script id="test" type="module">
+  import { memoizeFirstArg, memoizeArgsJson } from "../memo.js";
+
+  // memoize sync json
+  function sums(a, b) { return ({ sum: a + b }); }
+  const sumsMemo = memoizeArgsJson(sums, { maxEntries: 3 });
+  (function test(fn, fnMemo) {
+    const oneRaw = fn(0, 1);
+    const oneRaw2 = fn(0, 1);
+    console.log(fn.name + " doesn't memoize:", oneRaw !== oneRaw2);
+    const one = fnMemo(0, 1);
+    const one2 = fnMemo(1, 0);
+    const one3 = fnMemo(1, 1, 1);
+    const oneAgain = fnMemo(0, 1);
+    console.log(fnMemo.name + " memoizes:", one === oneAgain, one !== one2, one !== one3);
+    const four = fnMemo(2, 2);
+    const oneNew = fnMemo(0, 1);
+    console.log("maxEntries triggers eviction:", oneNew !== oneAgain);
+  })(sums, sumsMemo);
+
+  //memoize sync first arg
+  function getObject(key) { return ({ key }); }
+  const getObjectMemo = memoizeFirstArg(getObject, { maxEntries: 3 });
+  (function test(fn, fnMemo) {
+    const oneRaw = fn("one");
+    const oneRaw2 = fn("one");
+    console.log(fn.name + " doesn't memoize:", oneRaw !== oneRaw2);
+    const one = fnMemo("one");
+    const two = fnMemo("two");
+    const three = fnMemo("three");
+    const oneAgain = fnMemo("one");
+    console.log(fnMemo.name + " memoizes:", one === oneAgain, one !== two, one !== three);
+    const twoAndOne = fnMemo("two", "one");
+    console.log("memoizeFirstArg ignores extra args:", twoAndOne === two);
+    const four = fnMemo("four");
+    const oneNew = fnMemo("one");
+    console.log("maxEntries triggers eviction:", oneNew !== oneAgain);
+
+  })(getObject, getObjectMemo);
+
+  // memoize async
+  async function asyncFetch(a) {
+    await new Promise(r => setTimeout(r, 10));
+    return { sum: a };
+  }
+  const asyncSumsMemo = memoizeFirstArg(asyncFetch, { maxEntries: 3, ttl: 666 });
+  await (async function test(fn, fnMemo) {
+    const beforeOne = Date.now();
+    const one = await fnMemo("one");
+    const afterOne = Date.now();
+    const beforeOneAgain = Date.now();
+    const oneAgain = await fnMemo("one");
+    const afterOneAgain = Date.now();
+    console.log(fnMemo.name + " memoizes:", one === oneAgain);
+    const two = await fnMemo("two");
+    const three = await fnMemo("three");
+    const four = await fnMemo("four");
+    const beforeOneNew = Date.now();
+    const oneNew = await fnMemo("one");
+    const afterOneNew = Date.now();
+    console.log("maxEntries triggers eviction:", oneNew !== oneAgain);
+    console.log("ms first call (~10):", afterOne - beforeOne)
+    console.log("ms memoized call:", afterOneAgain - beforeOneAgain);
+    console.log("ms refill call (~10):", afterOneNew - beforeOneNew);
+    await new Promise(r => setTimeout(r, 1_100));
+    const beforeOneAfterTtl = Date.now();
+    const oneAfterTtl = await fnMemo("one");
+    const afterOneAfterTtl = Date.now();
+    console.log(fnMemo.name + " evicts after ttl:", oneAfterTtl !== oneNew);
+    console.log("ms after ttl (~10):", afterOneAfterTtl - beforeOneAfterTtl);
+  })(asyncFetch, asyncSumsMemo);
+</script>
+
+<pre><code><script>document.currentScript.replaceWith(document.getElementById("test").textContent)</script></code></pre>
