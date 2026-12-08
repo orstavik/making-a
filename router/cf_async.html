@@ -131,28 +131,32 @@
   //TEST
   const test = [
     ["GET/open", 0],
-    ["GET/secret1", 10, secret1],
+    ["GET/secret1", 1, secret1],
     ["GET/secret1", 0, secret1],
-    ["GET/secret1", 10, hack, "error"],
-    ["GET/secret2", 10, secret2],
+    ["GET/secret1", 1, hack, "error"],
+    ["GET/secret2", 1, secret2],
     ["GET/secret2", 0, secret2],
-    ["GET/secret2", 10, hack, "error"],
-    ["GET/secret12", 10, secret12],
+    ["GET/secret2", 1, hack, "error"],
+    ["GET/secret12", 1, secret12],
     ["GET/secret12", 0, secret12],
-    ["GET/secret12", 10, hack, "error"],
+    ["GET/secret12", 1, hack, "error"],
   ];
 
-  for (const [path, expectStatus, token, error] of test) {
-    // debugger;
+  for await (const [path, expectedTime, token, error] of test) {
     const headers = new Headers();
     if (token) headers.set("Authorization", "Bearer " + token);
     const req = new Request("https://example.com" + path, { method: "GET", headers });
+    const start = Date.now();
     try {
       const res = await worker.fetch({ req });
-      console.log(`path=${path} -> ${res.status}, expected ${expectStatus}${error ? ", error expected" : ""}`);
+      const duration = Date.now() - start;
+      if (error)
+        console.error(`path=${path} -> expected error ${error}, but didn't fail.`);
+      console.log(`path=${path} -> expected duration ${expectedTime}ms vs. actual duration ${duration}ms`);
     } catch (e) {
+      const duration = Date.now() - start;
       error ?
-        console.log(`hack failed as expected: ${e}`) :
+        console.log(`path=${path} -> expected error: ${e}. Expected duration ${expectedTime}ms vs. actual duration ${duration}ms.`) :
         console.error(`unexpected error: ${e}`);
     }
   }
