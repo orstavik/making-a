@@ -1,5 +1,3 @@
-const isThenable = obj => typeof obj?.then === "function";
-
 class AsyncMemoStore extends Map {
 
   constructor(maxEntries, cap) {
@@ -15,8 +13,7 @@ class AsyncMemoStore extends Map {
       while (this.size >= this.cap)
         this.delete(this.keys().next().value);
     this.set(key, promiseOrValue);
-    return (!isThenable(promiseOrValue)) ?
-      promiseOrValue :
+    if (typeof promiseOrValue?.then === "function")
       promiseOrValue.then(
         res => {
           const valueCached = this.get(key);
@@ -31,6 +28,7 @@ class AsyncMemoStore extends Map {
           throw rej;
         }
       );
+    return promiseOrValue;
   }
 }
 
@@ -54,8 +52,7 @@ class AsyncMemoStoreWithTtl extends Map {
       while (this.size >= this.cap)
         this.delete(this.keys().next().value);
     this.set(key, { ttl: this.TTL + now, value: promiseOrValue });
-    return (!isThenable(promiseOrValue)) ?
-      promiseOrValue :
+    if (typeof promiseOrValue?.then === "function")
       promiseOrValue.then(
         res => {
           const valueCached = this.get(key);
@@ -70,6 +67,7 @@ class AsyncMemoStoreWithTtl extends Map {
           throw rej;
         }
       );
+    return promiseOrValue;
   }
 }
 
