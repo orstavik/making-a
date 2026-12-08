@@ -2,14 +2,18 @@ const isThenable = obj => typeof obj?.then === "function";
 
 class AsyncMemoStore extends Map {
 
-  getOrSet(key, cb, cap) {
+  constructor(cap) {
+    super();
+    this.cap = cap;
+  }
+  getOrSet(key, cb) {
     if (this.has(key))
       return this.get(key);
     const promiseOrValue = cb();
-    this.set(key, promiseOrValue);
-    if (cap)
-      while (this.size >= cap)
+    if (this.cap)
+      while (this.size >= this.cap)
         this.delete(this.keys().next().value);
+    this.set(key, promiseOrValue);
     return (!isThenable(promiseOrValue)) ?
       promiseOrValue :
       promiseOrValue.then(
@@ -31,22 +35,23 @@ class AsyncMemoStore extends Map {
 
 class AsyncMemoStoreWithTtl extends Map {
 
-  constructor(ttl) {
+  constructor(cap, ttl) {
     super();
+    this.cap = cap;
     this.TTL = ttl;
   }
 
-  getOrSet(key, cb, now = Date.now(), cap) {
+  getOrSet(key, cb, now = Date.now()) {
     const entry = this.get(key);
     if (entry?.ttl > now)
       return entry.value;
     if (entry)
       this.delete(key);
     const promiseOrValue = cb();
-    this.set(key, { ttl: this.TTL + now, value: promiseOrValue });
-    if (cap && !entry)
-      while (this.size >= cap)
+    if (this.cap && !entry)
+      while (this.size >= this.cap)
         this.delete(this.keys().next().value);
+    this.set(key, { ttl: this.TTL + now, value: promiseOrValue });
     return (!isThenable(promiseOrValue)) ?
       promiseOrValue :
       promiseOrValue.then(
@@ -66,17 +71,20 @@ class AsyncMemoStoreWithTtl extends Map {
   }
 }
 
-function checkOptions({ maxEntries, ttl, cap = Math.floor(maxEntries * 0.9) }) {
+function checkOptions({ maxEntries, ttl, cap }) {
   if (ttl == null && maxEntries == null)
-    throw new SyntaxError("memoizeFirstArg must be called with either ttl or maxEntries options.");
+    throw new SyntaxError("memoizer must get a ttl or maxEntries option.");
   if (maxEntries == null && cap != null)
-    throw new SyntaxError("cap cannot be set without maxEntries.");
+    throw new SyntaxError("memoizer cap option cannot be set without maxEntries.");
   if (ttl != null && (!Number.isInteger(ttl) || ttl <= 0))
-    throw new SyntaxError("ttl must be a positive integer.");
-  if (maxEntries != null && (!Number.isInteger(maxEntries) || maxEntries <= 0))
-    throw new SyntaxError("maxEntries must be a positive integer.");
-  if (cap != null && (!Number.isInteger(cap) || cap < 0 || cap < maxEntries))
-    throw new SyntaxError("cap must be an integer >= 0 and < maxEntries positive integer and less than maxEntries.");
+    throw new SyntaxError("memoizer ttl must be a positive integer.");
+  if (maxEntries == null)
+    return { ttl };
+  if (!Number.isInteger(maxEntries) || maxEntries <= 0)
+    throw new SyntaxError("memoizer maxEntries must be a positive integer.");
+  cap ??= Math.floor(maxEntries * 0.9)
+  if (!Number.isInteger(cap) || cap < 0 || cap > maxEntries)
+    throw new SyntaxError("memoizer cap must be an integer >= 0 and < maxEntries positive integer and less than maxEntries.");
   return { ttl, cap };
 }
 
@@ -89,10 +97,10 @@ function checkOptions({ maxEntries, ttl, cap = Math.floor(maxEntries * 0.9) }) {
 export function memoizeFirstArg(fn, options = {}) {
   const { ttl, cap } = checkOptions(options);
   const fnName = fn.name + "Memo";
-  const memo = ttl != null ? new AsyncMemoStoreWithTtl(ttl) : new AsyncMemoStore();
+  const memo = ttl != null ? new AsyncMemoStoreWithTtl(cap, ttl) : new AsyncMemoStore(cap);
   return {
     [fnName]: function (key, ...rest) {
-      return memo.getOrSet(key, () => fn(key, ...rest), cap);
+      return memo.getOrSet(key, () => fn(key, ...rest));
     }
   }[fnName];
 }
@@ -100,10 +108,10 @@ export function memoizeFirstArg(fn, options = {}) {
 export function memoizeArgsJson(fn, options = {}) {
   const { ttl, cap } = checkOptions(options);
   const fnName = fn.name + "Memo";
-  const memo = ttl != null ? new AsyncMemoStoreWithTtl(ttl) : new AsyncMemoStore();
+  const memo = ttl != null ? new AsyncMemoStoreWithTtl(cap, ttl) : new AsyncMemoStore(cap);
   return {
     [fnName]: function (...args) {
-      return memo.getOrSet(JSON.stringify(args), () => fn(...args), cap);
+      return memo.getOrSet(JSON.stringify(args), () => fn(...args));
     }
   }[fnName];
 }
