@@ -2,15 +2,16 @@ const isThenable = obj => typeof obj?.then === "function";
 
 class AsyncMemoStore extends Map {
 
-  constructor(cap) {
+  constructor(maxEntries, cap) {
     super();
+    this.maxEntries = maxEntries;
     this.cap = cap;
   }
   getOrSet(key, cb) {
     if (this.has(key))
       return this.get(key);
     const promiseOrValue = cb();
-    if (this.cap)
+    if (this.maxEntries && this.size >= this.maxEntries)
       while (this.size >= this.cap)
         this.delete(this.keys().next().value);
     this.set(key, promiseOrValue);
@@ -35,8 +36,9 @@ class AsyncMemoStore extends Map {
 
 class AsyncMemoStoreWithTtl extends Map {
 
-  constructor(cap, ttl) {
+  constructor(maxEntries, cap, ttl) {
     super();
+    this.maxEntries = maxEntries;
     this.cap = cap;
     this.TTL = ttl;
   }
@@ -48,7 +50,7 @@ class AsyncMemoStoreWithTtl extends Map {
     if (entry)
       this.delete(key);
     const promiseOrValue = cb();
-    if (this.cap && !entry)
+    if (!entry && this.maxEntries && this.size >= this.maxEntries)
       while (this.size >= this.cap)
         this.delete(this.keys().next().value);
     this.set(key, { ttl: this.TTL + now, value: promiseOrValue });
@@ -83,21 +85,21 @@ function checkOptions({ maxEntries, ttl, cap }) {
   if (!Number.isInteger(maxEntries) || maxEntries <= 0)
     throw new SyntaxError("memoizer maxEntries must be a positive integer.");
   cap ??= Math.floor(maxEntries * 0.9)
-  if (!Number.isInteger(cap) || cap < 0 || cap > maxEntries)
-    throw new SyntaxError("memoizer cap must be an integer >= 0 and < maxEntries positive integer and less than maxEntries.");
-  return { ttl, cap };
+  if (!Number.isInteger(cap) || cap <= 0 || cap > maxEntries)
+    throw new SyntaxError("memoizer cap must be a positive integer and less than maxEntries.");
+  return { ttl, cap, maxEntries };
 }
 
 /**
  * 
  * @param {Function} fn the function to memoize. It must take at least one argument, which will be used as the key for memoization.
- * @param {{maxEntries?: number, ttl?: number, killCount?: number}} ttlOrMaxEntries in milliseconds or number of entries. One option must be provided. killCount is 10% by default.
+ * @param {{maxEntries?: number, ttl?: number, cap?: number}} ttlOrMaxEntries in milliseconds or number of entries. One option must be provided. cap is 90% by default.
  * @returns 
  */
 export function memoizeFirstArg(fn, options = {}) {
-  const { ttl, cap } = checkOptions(options);
+  const { ttl, maxEntries, cap } = checkOptions(options);
   const fnName = fn.name + "Memo";
-  const memo = ttl != null ? new AsyncMemoStoreWithTtl(cap, ttl) : new AsyncMemoStore(cap);
+  const memo = ttl != null ? new AsyncMemoStoreWithTtl(maxEntries, cap, ttl) : new AsyncMemoStore(maxEntries, cap);
   return {
     [fnName]: function (key, ...rest) {
       return memo.getOrSet(key, () => fn(key, ...rest));
@@ -106,9 +108,9 @@ export function memoizeFirstArg(fn, options = {}) {
 }
 
 export function memoizeArgsJson(fn, options = {}) {
-  const { ttl, cap } = checkOptions(options);
+  const { ttl, maxEntries, cap } = checkOptions(options);
   const fnName = fn.name + "Memo";
-  const memo = ttl != null ? new AsyncMemoStoreWithTtl(cap, ttl) : new AsyncMemoStore(cap);
+  const memo = ttl != null ? new AsyncMemoStoreWithTtl(maxEntries, cap, ttl) : new AsyncMemoStore(maxEntries, cap);
   return {
     [fnName]: function (...args) {
       return memo.getOrSet(JSON.stringify(args), () => fn(...args));
