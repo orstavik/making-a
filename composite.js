@@ -13,6 +13,8 @@ const HASHTAGS = {
   property: 11,
   function: 12,
   NaN: 13,
+  Infinity: 14,
+  negInfinity: 15,
 };
 
 function hashString(str, hash = 0x811c9dc5) {
@@ -34,6 +36,9 @@ function hashFunction(f, hash = 0x811c9dc5) {
   if (!v) FunctionIds.set(f, v = ++i);
   return Math.imul(hash ^ v, 0x01000193);
 }
+function hashBigInt(b, hash = 0x811c9dc5) {
+  return hashString(b.toString(), hash);
+}
 
 const f64 = new Float64Array(1);
 const u32 = new Uint32Array(f64.buffer);
@@ -51,12 +56,14 @@ function hashPrimitive(v, hash = 0x811c9dc5) {
   if (v === true) return Math.imul(hash ^ HASHTAGS.true, 0x01000193);
   if (v === false) return Math.imul(hash ^ HASHTAGS.false, 0x01000193);
   if (Object.is(v, NaN)) return Math.imul(hash ^ HASHTAGS.NaN, 0x01000193);
+  if (v === Infinity) return Math.imul(hash ^ HASHTAGS.Infinity, 0x01000193);
+  if (v === -Infinity) return Math.imul(hash ^ HASHTAGS.negInfinity, 0x01000193);
 
   const t = typeof v;
   if (!(t in HASHTAGS)) throw new TypeError("Unsupported type for hashing: " + t + " with value: " + v);
   hash = Math.imul(hash ^ HASHTAGS[t], 0x01000193);
   if (t === 'string') return hashString(v, hash);
-  if (t === 'bigint') return hashString(v.toString(), hash);
+  if (t === 'bigint') return hashBigInt(v, hash);
   if (t === 'number') return hashNumber(v, hash);
   if (t === 'symbol') return hashSymbol(v, hash);
   if (t === 'function') return hashFunction(v, hash);
@@ -162,7 +169,9 @@ function CompositeImpl(obj, consume = false, seen = new Set()) {
       throw new TypeError(`Composite: Circular reference detected under key: ${String(k)}.`);
     const v = CompositeImpl(o, consume, seen);
     hash = hashPropertyKey(k, hash);
-    hash = (v && typeof v === 'object') ? Math.imul(hash ^ HASHCACHE.getHash(v), 0x01000193) : hashPrimitive(v, hash);
+    hash = (v && typeof v === 'object') ?
+      Math.imul(hash ^ HASHCACHE.getHash(v), 0x01000193) :
+      hashPrimitive(v, hash);
     if (consume && Object.is(v, target[k]))
       continue;
     if (consume && Object.isFrozen(target))
@@ -301,34 +310,35 @@ function normalizeEs6Methods(code) {
 
 function replacer(key, value) {
   if (typeof value === 'function')
-    return `\u0000F${normalizeEs6Methods(value.toString())}`;
+    return `^F${normalizeEs6Methods(value.toString())}`;
   if (typeof value === 'symbol') {
-    const globalSymbol = Symbol.keyFor(value);
-    return globalSymbol !== undefined ?
-      `\u0000G${globalSymbol}` :
-      `\u0000S${value.description ?? ""}`;
+    const gSymbol = Symbol.keyFor(value);
+    if (gSymbol != null)
+      return `^s${gSymbol}`;
+    throw new TypeError(`Composite.stringify: Only global symbols != null are supported got: ${String(value)}`);
   }
-  if (typeof value === 'string' && value[0] === '\u0000')
-    throw new TypeError(`String value for key "${key}" cannot start with null byte (\\u0000).`);
+  if (typeof value === 'string' && value[0] === '^')
+    return "^" + value;
   return value;
 }
 
-function reviver(value, symbolsArray, functionsArray) {
-  if (typeof value !== 'string' || value[0] !== '\u0000')
+function reviver(value, functionsArray) {
+  if (typeof value !== 'string' || value[0] !== '^')
     return value;
-  const type = value[1];
-  const data = value.slice(2);
-  if (type === 'G')
+  value = value.slice(1);
+  const type = value[0];
+  if (type === '^')
+    return value;
+  const data = value.slice(1);
+  if (type === 's')
     return Symbol.for(data);
-  if (type === 'S')
-    return symbolsArray.find(sym => (sym.description ?? "") === data) ?? (symbolsArray.push(Symbol(data)), symbolsArray.at(-1));
   if (type === 'F')
     return functionsArray.find(fn => fn.toString() === data) ?? (functionsArray.push(new Function(`return (${data})`)()), functionsArray.at(-1));
-  throw new TypeError(`\u0000-prefixed string value is not recognized: ${value}`);
+  throw new TypeError(`^-prefixed string value is not recognized: ${value}`);
 }
 
-Composite.parse = function parse(str, symbolsArray = [], functionsArray = []) {
-  return Composite(JSON.parse(str, (key, value) => reviver(value, symbolsArray, functionsArray)), true);
+Composite.parse = function parse(str, functionsArray = []) {
+  return Composite(JSON.parse(str, (key, value) => reviver(value, functionsArray)), true);
 };
 
 Composite.stringify = function stringify(obj) {
